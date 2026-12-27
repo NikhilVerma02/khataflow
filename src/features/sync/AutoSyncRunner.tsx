@@ -1,18 +1,36 @@
 import { useEffect } from 'react';
+import { useToast } from '../../components/Toast';
 import { onLocalDataChanged } from '../../data';
 import { useAuth } from '../auth/AuthContext';
+import { onNewReminder } from '../reminders/remindersStore';
 import { loadSyncConfig, runIncrementalSync } from './syncClient';
 
 /**
  * Silent background 2-way sync runner mounted inside AppShell when signed in.
  * Triggers:
  * - Immediately when mounted / signed in
- * - ~800ms after any local transaction change (so splits reach partners immediately!)
+ * - ~500ms after any local transaction change (so splits reach partners immediately!)
  * - Whenever the user focuses/returns to the browser tab
- * - Every 12 seconds while online and visible
+ * - Every 8 seconds while online and visible
+ *
+ * Also shows an unmistakable in-app Toast alert whenever a connected friend adds/updates
+ * a split against you (in addition to the Bell unread badge & browser OS notification).
  */
 export function AutoSyncRunner() {
   const { status, user, serverUrl } = useAuth();
+  const { showToast } = useToast();
+
+  useEffect(() => {
+    return onNewReminder((rem) => {
+      if (rem.kind === 'incoming_split' || (rem.kind === 'settlement' && rem.dedupeKey.startsWith('incoming:'))) {
+        showToast({
+          message: `🔔 ${rem.title} — ${rem.message}`,
+          tone: 'success',
+          durationMs: 7000,
+        });
+      }
+    });
+  }, [showToast]);
 
   useEffect(() => {
     if (status !== 'authenticated' || !user) return;
@@ -32,7 +50,7 @@ export function AutoSyncRunner() {
 
     const scheduleSoon = () => {
       if (timer !== null) window.clearTimeout(timer);
-      timer = window.setTimeout(triggerSync, 800);
+      timer = window.setTimeout(triggerSync, 500);
     };
 
     // Sync immediately on enter
@@ -43,7 +61,7 @@ export function AutoSyncRunner() {
     const onVisibility = () => {
       if (document.visibilityState === 'visible') triggerSync();
     };
-    const interval = window.setInterval(triggerSync, 12_000);
+    const interval = window.setInterval(triggerSync, 8_000);
 
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onVisibility);

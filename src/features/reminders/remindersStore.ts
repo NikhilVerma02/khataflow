@@ -36,12 +36,21 @@ const DEFAULT_PREFS: ReminderPrefs = {
 };
 
 type Listener = () => void;
+type NewReminderListener = (reminder: SplitReminder) => void;
 const listeners = new Set<Listener>();
+const newReminderListeners = new Set<NewReminderListener>();
 
 function emit(): void {
   for (const fn of listeners) {
     fn();
   }
+}
+
+export function onNewReminder(listener: NewReminderListener): () => void {
+  newReminderListeners.add(listener);
+  return () => {
+    newReminderListeners.delete(listener);
+  };
 }
 
 export function subscribeReminders(listener: Listener): () => void {
@@ -226,6 +235,10 @@ export function addReminder(input: AddReminderInput): SplitReminder | null {
   };
 
   saveReminders([reminder, ...current]);
+
+  for (const fn of newReminderListeners) {
+    fn(reminder);
+  }
 
   if (input.fireBrowserNotification !== false) {
     void showBrowserNotification(reminder.title, reminder.message, reminder.dedupeKey);

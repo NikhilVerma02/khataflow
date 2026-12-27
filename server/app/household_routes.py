@@ -379,6 +379,7 @@ def build_household_router(session_factory) -> APIRouter:
             partner_info_by_conn[c.id] = (partner_id, partner_row.email if partner_row else None)
 
         default_conn = active_conns[0] if len(active_conns) == 1 else None
+        server_now = _iso_now()
         applied = 0
         rejected_ids: list[str] = []
 
@@ -413,7 +414,8 @@ def build_household_router(session_factory) -> APIRouter:
                         shared_paise=item.sharedPaise,
                         note=item.note,
                         created_at=item.createdAt,
-                        updated_at=item.updatedAt,
+                        # Always stamp server UTC time so clock skew between phones NEVER hides entries
+                        updated_at=server_now,
                         deleted_at=item.deletedAt,
                     )
                 )
@@ -422,7 +424,20 @@ def build_household_router(session_factory) -> APIRouter:
                 if existing.connection_id != target_conn.id or existing.created_by_user_id != user.id:
                     rejected_ids.append(item.id)
                     continue
-                if item.updatedAt > existing.updated_at:
+                # Only update when content actually changed (prevents duplicate notifications on idempotent resyncs)
+                content_changed = (
+                    existing.type != item.type
+                    or existing.date != item.date
+                    or existing.amount_paise != item.amountPaise
+                    or existing.merchant != item.merchant
+                    or existing.category_name != item.categoryName
+                    or existing.paid_by_user_id != item.paidByUserId
+                    or existing.split_mode != item.splitMode
+                    or existing.shared_paise != item.sharedPaise
+                    or existing.note != item.note
+                    or existing.deleted_at != item.deletedAt
+                )
+                if content_changed:
                     existing.type = item.type
                     existing.date = item.date
                     existing.amount_paise = item.amountPaise
@@ -432,7 +447,7 @@ def build_household_router(session_factory) -> APIRouter:
                     existing.split_mode = item.splitMode
                     existing.shared_paise = item.sharedPaise
                     existing.note = item.note
-                    existing.updated_at = item.updatedAt
+                    existing.updated_at = server_now
                     existing.deleted_at = item.deletedAt
                     applied += 1
 

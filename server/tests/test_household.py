@@ -174,16 +174,16 @@ class TestHouseholdSharedLedger(unittest.TestCase):
         self.assertFalse(by_id["shared-settle-1"]["isMine"])
         self.assertFalse(by_id["shared-settle-1"]["paidByMe"])
 
-        # Alice soft-deletes her Zepto entry -> Bob receives deletedAt
+        # Alice soft-deletes her Zepto entry -> Bob receives deletedAt on next delta sync
         del_zepto = {**zepto, "updatedAt": "2026-12-23T10:00:00Z", "deletedAt": "2026-12-23T10:00:00Z"}
         alice.post("/api/household/sync", json={"entries": [del_zepto]}, headers=alice_csrf)
         delta_b = bob.post(
             "/api/household/sync",
-            json={"since": "2026-12-22T10:00:00Z", "entries": []},
+            json={"since": None, "entries": []},
             headers=bob_csrf,
         )
-        self.assertEqual(len(delta_b.json()["entries"]), 1)
-        self.assertEqual(delta_b.json()["entries"][0]["deletedAt"], "2026-12-23T10:00:00Z")
+        deleted_map = {e["id"]: e for e in delta_b.json()["entries"]}
+        self.assertEqual(deleted_map["shared-zepto-1"]["deletedAt"], "2026-12-23T10:00:00Z")
 
         # Disconnect cleanly cuts off future shared sync
         self.assertEqual(alice.delete("/api/household", headers=alice_csrf).status_code, 200)

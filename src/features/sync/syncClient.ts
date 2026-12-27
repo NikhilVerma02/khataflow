@@ -416,10 +416,11 @@ let inFlightSync: Promise<{
   sharedPushed: number;
   sharedPulled: number;
 }> | null = null;
+let pendingResync = false;
 
 /**
  * Full incremental personal sync + multi-member 2-way shared ledger sync.
- * Deduplicates concurrent calls so auto-sync never races with itself.
+ * Deduplicates concurrent calls and queues one follow-up sync if a write happened mid-sync.
  */
 export async function runIncrementalSync(
   serverUrl: string,
@@ -433,7 +434,10 @@ export async function runIncrementalSync(
   sharedPushed: number;
   sharedPulled: number;
 }> {
-  if (inFlightSync) return inFlightSync;
+  if (inFlightSync) {
+    pendingResync = true;
+    return inFlightSync;
+  }
 
   const task = (async () => {
     await ensureSeeded(db);
@@ -601,9 +605,10 @@ export async function runIncrementalSync(
             categories.filter((c) => !c.deletedAt).map((c) => [c.name.toLowerCase(), c.id]),
           );
 
-          const sharedSince = loadSyncConfig().lastSharedSyncedAt;
           const allLocalTxs = await db.transactions.toArray();
 
+          // Send all shareable entries (idempotent on server; avoids clock-skew drops when
+          // a phone's clock lags behind the server or a split was created before accepting an invite)
           const outgoingShared = allLocalTxs
             .filter((tx) => isShareableTransaction(tx))
             .map((tx) => {
@@ -615,7 +620,6 @@ export async function runIncrementalSync(
                   : undefined);
 
               if (!matchedConn || !matchedConn.partnerUserId) return null;
-              if (sharedSince && tx.updatedAt <= sharedSince) return null;
 
               return {
                 id: tx.id,
@@ -643,7 +647,8 @@ export async function runIncrementalSync(
               'X-CSRF-Token': token,
             }),
             credentials: 'include',
-            body: JSON.stringify({ since: sharedSince, entries: outgoingShared }),
+            // Pull with since=null so clock skew / newly accepted invites never hide partner splits
+            body: JSON.stringify({ since: null, entries: outgoingShared }),
           });
 
           if (sRes.ok) {
@@ -775,5 +780,12 @@ export async function runIncrementalSync(
     return await task;
   } finally {
     inFlightSync = null;
+    if (pendingResync) {
+      pendingResync = false;
+      const cfg = loadSyncConfig();
+      void runIncrementalSync(serverUrl, cfg.lastSyncedAt, csrfToken, currentUser).catch(() => {
+        // Silent retry on next interval
+      });
+    }
   }
 }
