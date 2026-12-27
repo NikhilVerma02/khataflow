@@ -1,0 +1,705 @@
+"""Multi-user authentication, full incremental sync, export, and account deletion routes.
+
+Security guarantees:
+- Argon2id password hashing (never plaintext or weak hashes).
+- Opaque HttpOnly session cookie (hashed with SHA-256 in DB).
+- CSRF protection via double-submit X-CSRF-Token header on every state-changing route.
+- Rate limiting on register, login, and sync.
+- EVERY database query strictly filters by authenticated user_id.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+from typing import Optional
+
+from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Request, Response
+from sqlalchemy import and_, select
+from sqlalchemy.orm import Session
+
+from .auth import (
+    CSRF_HEADER_NAME,
+    SESSION_COOKIE_NAME,
+    clear_session_cookies,
+    generate_csrf_token,
+    generate_session_token,
+    hash_password,
+    hash_session_token,
+    session_expiry,
+    set_session_cookies,
+    verify_csrf,
+    verify_password,
+)
+from .config import ServerSettings
+from .database import get_db_session
+from .models import (
+    SyncedCardStatementMeta,
+    SyncedCategory,
+    SyncedPaymentApp,
+    SyncedPaymentSource,
+    SyncedRecurringExpense,
+    SyncedSavingsGoal,
+    SyncedTransaction,
+    SyncedUserSettings,
+    User,
+    UserSession,
+)
+from .security import SlidingWindowRateLimiter
+from .sync_schemas import (
+    AuthCredentials,
+    LoginCredentials,
+    SyncBundle,
+    SyncCardStatementMeta,
+    SyncCategory,
+    SyncPaymentApp,
+    SyncPaymentSource,
+    SyncRecurringExpense,
+    SyncRequest,
+    SyncResponse,
+    SyncSavingsGoal,
+    SyncSettingsPayload,
+    SyncTransaction,
+    UserPublic,
+)
+
+
+def _iso_now() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _ensure_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
+    router = APIRouter()
+    auth_limiter = SlidingWindowRateLimiter(max_requests=settings.auth_rate_limit_rpm, window_seconds=60.0)
+    sync_limiter = SlidingWindowRateLimiter(max_requests=max(20, settings.rate_limit_rpm * 2), window_seconds=60.0)
+
+    def db_dep():
+        yield from get_db_session(session_factory)
+
+    def enforce_rate(request: Request, limiter: SlidingWindowRateLimiter) -> None:
+        key = request.client.host if request.client else "unknown"
+        allowed, retry_after = limiter.allow(key)
+        if not allowed:
+            raise HTTPException(
+                status_code=429,
+                detail={"code": "rate_limited", "message": "Too many attempts. Please wait a moment."},
+                headers={"Retry-After": str(retry_after)},
+            )
+
+    def get_current_session(
+        kf_session: Optional[str] = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+        db: Session = Depends(db_dep),
+    ) -> tuple[User, UserSession]:
+        if not kf_session:
+            raise HTTPException(
+                status_code=401,
+                detail={"code": "unauthenticated", "message": "Please sign in."},
+            )
+        token_hash = hash_session_token(kf_session)
+        sess = db.execute(
+            select(UserSession).where(UserSession.token_hash == token_hash)
+        ).scalar_one_or_none()
+        if not sess or _ensure_utc(sess.expires_at) <= datetime.now(timezone.utc):
+            raise HTTPException(
+                status_code=401,
+                detail={"code": "session_expired", "message": "Session expired. Please sign in again."},
+            )
+        user = db.execute(select(User).where(User.id == sess.user_id)).scalar_one_or_none()
+        if not user:
+            raise HTTPException(status_code=401, detail={"code": "unauthenticated", "message": "Please sign in."})
+        return user, sess
+
+    def require_csrf(
+        x_csrf_token: Optional[str] = Header(default=None, alias=CSRF_HEADER_NAME),
+        current: tuple[User, UserSession] = Depends(get_current_session),
+    ) -> tuple[User, UserSession]:
+        _user, sess = current
+        if not verify_csrf(x_csrf_token, sess.csrf_token):
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "csrf_invalid", "message": "Invalid or missing CSRF token."},
+            )
+        return current
+
+    def create_session_response(user: User, response: Response, db: Session) -> UserPublic:
+        raw_token = generate_session_token()
+        csrf_token = generate_csrf_token()
+        sess = UserSession(
+            id=str(uuid.uuid4()),
+            user_id=user.id,
+            token_hash=hash_session_token(raw_token),
+            csrf_token=csrf_token,
+            expires_at=session_expiry(settings.session_days),
+        )
+        db.add(sess)
+        db.commit()
+        set_session_cookies(
+            response,
+            raw_session_token=raw_token,
+            csrf_token=csrf_token,
+            secure=settings.cookie_secure,
+            max_age_days=settings.session_days,
+            samesite=settings.cookie_samesite,
+        )
+        return UserPublic(
+            id=user.id,
+            email=user.email,
+            csrfToken=csrf_token,
+            isAdmin=bool(user.is_admin),
+        )
+
+    def fetch_user_bundle(user_id: str, since: Optional[str], db: Session) -> SyncBundle:
+        def filter_clause(model):
+            if since:
+                return and_(model.user_id == user_id, model.updated_at > since)
+            return model.user_id == user_id
+
+        sources = db.execute(select(SyncedPaymentSource).where(filter_clause(SyncedPaymentSource))).scalars().all()
+        apps = db.execute(select(SyncedPaymentApp).where(filter_clause(SyncedPaymentApp))).scalars().all()
+        cats = db.execute(select(SyncedCategory).where(filter_clause(SyncedCategory))).scalars().all()
+        txs = db.execute(select(SyncedTransaction).where(filter_clause(SyncedTransaction))).scalars().all()
+        metas = db.execute(select(SyncedCardStatementMeta).where(filter_clause(SyncedCardStatementMeta))).scalars().all()
+        user_settings = db.execute(
+            select(SyncedUserSettings).where(filter_clause(SyncedUserSettings))
+        ).scalar_one_or_none()
+        recurring = db.execute(
+            select(SyncedRecurringExpense).where(filter_clause(SyncedRecurringExpense))
+        ).scalars().all()
+        goals = db.execute(
+            select(SyncedSavingsGoal).where(filter_clause(SyncedSavingsGoal))
+        ).scalars().all()
+
+        return SyncBundle(
+            paymentSources=[
+                SyncPaymentSource(
+                    id=s.id,
+                    name=s.name,
+                    type=s.type,  # type: ignore[arg-type]
+                    statementDay=s.statement_day,
+                    dueDay=s.due_day,
+                    archived=s.archived,
+                    createdAt=s.created_at,
+                    updatedAt=s.updated_at,
+                    deletedAt=s.deleted_at,
+                )
+                for s in sources
+            ],
+            paymentApps=[
+                SyncPaymentApp(
+                    id=a.id,
+                    name=a.name,
+                    archived=a.archived,
+                    createdAt=a.created_at,
+                    updatedAt=a.updated_at,
+                    deletedAt=a.deleted_at,
+                )
+                for a in apps
+            ],
+            categories=[
+                SyncCategory(
+                    id=c.id,
+                    name=c.name,
+                    monthlyLimitPaise=c.monthly_limit_paise,
+                    archived=c.archived,
+                    createdAt=c.created_at,
+                    updatedAt=c.updated_at,
+                    deletedAt=c.deleted_at,
+                )
+                for c in cats
+            ],
+            transactions=[
+                SyncTransaction(
+                    id=t.id,
+                    type=t.type,  # type: ignore[arg-type]
+                    date=t.date,
+                    amountPaise=t.amount_paise,
+                    merchant=t.merchant,
+                    categoryId=t.category_id,
+                    paidBy=t.paid_by,  # type: ignore[arg-type]
+                    appId=t.app_id,
+                    sourceId=t.source_id,
+                    splitMode=t.split_mode,  # type: ignore[arg-type]
+                    sharedPaise=t.shared_paise,
+                    statementOverride=t.statement_override,
+                    refundOf=t.refund_of,
+                    note=t.note,
+                    createdAt=t.created_at,
+                    updatedAt=t.updated_at,
+                    deletedAt=t.deleted_at,
+                )
+                for t in txs
+            ],
+            cardStatementMeta=[
+                SyncCardStatementMeta(
+                    id=m.id,
+                    sourceId=m.source_id,
+                    statementMonth=m.statement_month,
+                    dueDate=m.due_date,
+                    updatedAt=m.updated_at,
+                )
+                for m in metas
+            ],
+            settings=(
+                SyncSettingsPayload(
+                    monthlyBudgetPaise=user_settings.monthly_budget_paise,
+                    flatmateName=user_settings.flatmate_name,
+                    theme=user_settings.theme,  # type: ignore[arg-type]
+                    lastBackupAt=user_settings.last_backup_at,
+                    updatedAt=user_settings.updated_at,
+                )
+                if user_settings
+                else None
+            ),
+            recurringExpenses=[
+                SyncRecurringExpense(
+                    id=r.id,
+                    name=r.name,
+                    merchant=r.merchant,
+                    amountPaise=r.amount_paise,
+                    categoryId=r.category_id,
+                    paidBy=r.paid_by,  # type: ignore[arg-type]
+                    appId=r.app_id,
+                    sourceId=r.source_id,
+                    splitMode=r.split_mode,  # type: ignore[arg-type]
+                    sharedPaise=r.shared_paise,
+                    frequency=r.frequency,  # type: ignore[arg-type]
+                    dayOfMonth=r.day_of_month,
+                    nextDueDate=r.next_due_date,
+                    lastLoggedDate=r.last_logged_date,
+                    note=r.note,
+                    active=r.active,
+                    createdAt=r.created_at,
+                    updatedAt=r.updated_at,
+                    deletedAt=r.deleted_at,
+                )
+                for r in recurring
+            ],
+            savingsGoals=[
+                SyncSavingsGoal(
+                    id=g.id,
+                    name=g.name,
+                    targetPaise=g.target_paise,
+                    savedPaise=g.saved_paise,
+                    targetDate=g.target_date,
+                    note=g.note,
+                    archived=g.archived,
+                    createdAt=g.created_at,
+                    updatedAt=g.updated_at,
+                    deletedAt=g.deleted_at,
+                )
+                for g in goals
+            ],
+        )
+
+    @router.post("/api/auth/register", response_model=UserPublic, status_code=201)
+    def register(
+        payload: AuthCredentials,
+        request: Request,
+        response: Response,
+        db: Session = Depends(db_dep),
+    ) -> UserPublic:
+        enforce_rate(request, auth_limiter)
+        existing = db.execute(select(User).where(User.email == payload.email)).scalar_one_or_none()
+        if existing:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "email_exists", "message": "An account with this email already exists."},
+            )
+        user = User(
+            id=str(uuid.uuid4()),
+            email=payload.email,
+            password_hash=hash_password(payload.password),
+        )
+        db.add(user)
+        db.commit()
+        return create_session_response(user, response, db)
+
+    @router.post("/api/auth/login", response_model=UserPublic)
+    def login(
+        payload: LoginCredentials,
+        request: Request,
+        response: Response,
+        db: Session = Depends(db_dep),
+    ) -> UserPublic:
+        enforce_rate(request, auth_limiter)
+        user = db.execute(select(User).where(User.email == payload.email)).scalar_one_or_none()
+        if not user or not verify_password(payload.password, user.password_hash):
+            raise HTTPException(
+                status_code=401,
+                detail={"code": "invalid_credentials", "message": "Invalid username/email or password."},
+            )
+        return create_session_response(user, response, db)
+
+    @router.post("/api/auth/logout")
+    def logout(
+        response: Response,
+        current: tuple[User, UserSession] = Depends(require_csrf),
+        db: Session = Depends(db_dep),
+    ) -> dict[str, bool]:
+        _user, sess = current
+        db.delete(sess)
+        db.commit()
+        clear_session_cookies(
+            response,
+            secure=settings.cookie_secure,
+            samesite=settings.cookie_samesite,
+        )
+        return {"ok": True}
+
+    @router.get("/api/auth/me", response_model=UserPublic)
+    def me(current: tuple[User, UserSession] = Depends(get_current_session)) -> UserPublic:
+        user, sess = current
+        return UserPublic(
+            id=user.id,
+            email=user.email,
+            csrfToken=sess.csrf_token,
+            isAdmin=bool(user.is_admin),
+        )
+
+    @router.delete("/api/auth/account")
+    def delete_account(
+        response: Response,
+        current: tuple[User, UserSession] = Depends(require_csrf),
+        db: Session = Depends(db_dep),
+    ) -> dict[str, bool]:
+        user, _sess = current
+        for model in (
+            UserSession,
+            SyncedTransaction,
+            SyncedCardStatementMeta,
+            SyncedPaymentSource,
+            SyncedPaymentApp,
+            SyncedCategory,
+            SyncedRecurringExpense,
+            SyncedSavingsGoal,
+            SyncedUserSettings,
+        ):
+            rows = db.execute(select(model).where(model.user_id == user.id)).scalars().all()
+            for r in rows:
+                db.delete(r)
+        db.delete(user)
+        db.commit()
+        clear_session_cookies(
+            response,
+            secure=settings.cookie_secure,
+            samesite=settings.cookie_samesite,
+        )
+        return {"deleted": True}
+
+    @router.get("/api/sync/export")
+    def export_user_data(
+        current: tuple[User, UserSession] = Depends(get_current_session),
+        db: Session = Depends(db_dep),
+    ) -> dict:
+        user, _sess = current
+        bundle = fetch_user_bundle(user.id, since=None, db=db)
+        return {
+            "app": "KhataFlow",
+            "version": 1,
+            "exportedAt": _iso_now(),
+            "data": {
+                **bundle.model_dump(),
+                "settings": bundle.settings.model_dump() if bundle.settings else None,
+            },
+        }
+
+    @router.post("/api/sync", response_model=SyncResponse)
+    def sync_incremental(
+        payload: SyncRequest,
+        request: Request,
+        current: tuple[User, UserSession] = Depends(require_csrf),
+        db: Session = Depends(db_dep),
+    ) -> SyncResponse:
+        enforce_rate(request, sync_limiter)
+        user, _sess = current
+        applied = 0
+
+        for item in payload.changes.paymentSources:
+            existing = db.execute(
+                select(SyncedPaymentSource).where(
+                    and_(SyncedPaymentSource.user_id == user.id, SyncedPaymentSource.id == item.id)
+                )
+            ).scalar_one_or_none()
+            if existing is None:
+                db.add(
+                    SyncedPaymentSource(
+                        id=item.id,
+                        user_id=user.id,
+                        name=item.name,
+                        type=item.type,
+                        statement_day=item.statementDay,
+                        due_day=item.dueDay,
+                        archived=item.archived,
+                        created_at=item.createdAt,
+                        updated_at=item.updatedAt,
+                        deleted_at=item.deletedAt,
+                    )
+                )
+                applied += 1
+            elif item.updatedAt > existing.updated_at:
+                existing.name = item.name
+                existing.type = item.type
+                existing.statement_day = item.statementDay
+                existing.due_day = item.dueDay
+                existing.archived = item.archived
+                existing.updated_at = item.updatedAt
+                existing.deleted_at = item.deletedAt
+                applied += 1
+
+        for item in payload.changes.paymentApps:
+            existing = db.execute(
+                select(SyncedPaymentApp).where(
+                    and_(SyncedPaymentApp.user_id == user.id, SyncedPaymentApp.id == item.id)
+                )
+            ).scalar_one_or_none()
+            if existing is None:
+                db.add(
+                    SyncedPaymentApp(
+                        id=item.id,
+                        user_id=user.id,
+                        name=item.name,
+                        archived=item.archived,
+                        created_at=item.createdAt,
+                        updated_at=item.updatedAt,
+                        deleted_at=item.deletedAt,
+                    )
+                )
+                applied += 1
+            elif item.updatedAt > existing.updated_at:
+                existing.name = item.name
+                existing.archived = item.archived
+                existing.updated_at = item.updatedAt
+                existing.deleted_at = item.deletedAt
+                applied += 1
+
+        for item in payload.changes.categories:
+            existing = db.execute(
+                select(SyncedCategory).where(
+                    and_(SyncedCategory.user_id == user.id, SyncedCategory.id == item.id)
+                )
+            ).scalar_one_or_none()
+            if existing is None:
+                db.add(
+                    SyncedCategory(
+                        id=item.id,
+                        user_id=user.id,
+                        name=item.name,
+                        monthly_limit_paise=item.monthlyLimitPaise,
+                        archived=item.archived,
+                        created_at=item.createdAt,
+                        updated_at=item.updatedAt,
+                        deleted_at=item.deletedAt,
+                    )
+                )
+                applied += 1
+            elif item.updatedAt > existing.updated_at:
+                existing.name = item.name
+                existing.monthly_limit_paise = item.monthlyLimitPaise
+                existing.archived = item.archived
+                existing.updated_at = item.updatedAt
+                existing.deleted_at = item.deletedAt
+                applied += 1
+
+        for item in payload.changes.transactions:
+            existing = db.execute(
+                select(SyncedTransaction).where(
+                    and_(SyncedTransaction.user_id == user.id, SyncedTransaction.id == item.id)
+                )
+            ).scalar_one_or_none()
+            if existing is None:
+                db.add(
+                    SyncedTransaction(
+                        id=item.id,
+                        user_id=user.id,
+                        type=item.type,
+                        date=item.date,
+                        amount_paise=item.amountPaise,
+                        merchant=item.merchant,
+                        category_id=item.categoryId,
+                        paid_by=item.paidBy,
+                        app_id=item.appId,
+                        source_id=item.sourceId,
+                        split_mode=item.splitMode,
+                        shared_paise=item.sharedPaise,
+                        statement_override=item.statementOverride,
+                        refund_of=item.refundOf,
+                        note=item.note,
+                        created_at=item.createdAt,
+                        updated_at=item.updatedAt,
+                        deleted_at=item.deletedAt,
+                    )
+                )
+                applied += 1
+            elif item.updatedAt > existing.updated_at:
+                existing.type = item.type
+                existing.date = item.date
+                existing.amount_paise = item.amountPaise
+                existing.merchant = item.merchant
+                existing.category_id = item.categoryId
+                existing.paid_by = item.paidBy
+                existing.app_id = item.appId
+                existing.source_id = item.sourceId
+                existing.split_mode = item.splitMode
+                existing.shared_paise = item.sharedPaise
+                existing.statement_override = item.statementOverride
+                existing.refund_of = item.refundOf
+                existing.note = item.note
+                existing.updated_at = item.updatedAt
+                existing.deleted_at = item.deletedAt
+                applied += 1
+
+        for item in payload.changes.cardStatementMeta:
+            existing = db.execute(
+                select(SyncedCardStatementMeta).where(
+                    and_(
+                        SyncedCardStatementMeta.user_id == user.id,
+                        SyncedCardStatementMeta.id == item.id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if existing is None:
+                db.add(
+                    SyncedCardStatementMeta(
+                        id=item.id,
+                        user_id=user.id,
+                        source_id=item.sourceId,
+                        statement_month=item.statementMonth,
+                        due_date=item.dueDate,
+                        updated_at=item.updatedAt,
+                    )
+                )
+                applied += 1
+            elif item.updatedAt > existing.updated_at:
+                existing.due_date = item.dueDate
+                existing.updated_at = item.updatedAt
+                applied += 1
+
+        for item in payload.changes.recurringExpenses:
+            existing_r = db.execute(
+                select(SyncedRecurringExpense).where(
+                    and_(
+                        SyncedRecurringExpense.user_id == user.id,
+                        SyncedRecurringExpense.id == item.id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if existing_r is None:
+                db.add(
+                    SyncedRecurringExpense(
+                        id=item.id,
+                        user_id=user.id,
+                        name=item.name,
+                        merchant=item.merchant,
+                        amount_paise=item.amountPaise,
+                        category_id=item.categoryId,
+                        paid_by=item.paidBy,
+                        app_id=item.appId,
+                        source_id=item.sourceId,
+                        split_mode=item.splitMode,
+                        shared_paise=item.sharedPaise,
+                        frequency=item.frequency,
+                        day_of_month=item.dayOfMonth,
+                        next_due_date=item.nextDueDate,
+                        last_logged_date=item.lastLoggedDate,
+                        note=item.note,
+                        active=item.active,
+                        created_at=item.createdAt,
+                        updated_at=item.updatedAt,
+                        deleted_at=item.deletedAt,
+                    )
+                )
+                applied += 1
+            elif item.updatedAt > existing_r.updated_at:
+                existing_r.name = item.name
+                existing_r.merchant = item.merchant
+                existing_r.amount_paise = item.amountPaise
+                existing_r.category_id = item.categoryId
+                existing_r.paid_by = item.paidBy
+                existing_r.app_id = item.appId
+                existing_r.source_id = item.sourceId
+                existing_r.split_mode = item.splitMode
+                existing_r.shared_paise = item.sharedPaise
+                existing_r.frequency = item.frequency
+                existing_r.day_of_month = item.dayOfMonth
+                existing_r.next_due_date = item.nextDueDate
+                existing_r.last_logged_date = item.lastLoggedDate
+                existing_r.note = item.note
+                existing_r.active = item.active
+                existing_r.updated_at = item.updatedAt
+                existing_r.deleted_at = item.deletedAt
+                applied += 1
+
+        for item in payload.changes.savingsGoals:
+            existing_g = db.execute(
+                select(SyncedSavingsGoal).where(
+                    and_(
+                        SyncedSavingsGoal.user_id == user.id,
+                        SyncedSavingsGoal.id == item.id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if existing_g is None:
+                db.add(
+                    SyncedSavingsGoal(
+                        id=item.id,
+                        user_id=user.id,
+                        name=item.name,
+                        target_paise=item.targetPaise,
+                        saved_paise=item.savedPaise,
+                        target_date=item.targetDate,
+                        note=item.note,
+                        archived=item.archived,
+                        created_at=item.createdAt,
+                        updated_at=item.updatedAt,
+                        deleted_at=item.deletedAt,
+                    )
+                )
+                applied += 1
+            elif item.updatedAt > existing_g.updated_at:
+                existing_g.name = item.name
+                existing_g.target_paise = item.targetPaise
+                existing_g.saved_paise = item.savedPaise
+                existing_g.target_date = item.targetDate
+                existing_g.note = item.note
+                existing_g.archived = item.archived
+                existing_g.updated_at = item.updatedAt
+                existing_g.deleted_at = item.deletedAt
+                applied += 1
+
+        if payload.changes.settings:
+            s_in = payload.changes.settings
+            existing_s = db.execute(
+                select(SyncedUserSettings).where(SyncedUserSettings.user_id == user.id)
+            ).scalar_one_or_none()
+            if existing_s is None:
+                db.add(
+                    SyncedUserSettings(
+                        user_id=user.id,
+                        monthly_budget_paise=s_in.monthlyBudgetPaise,
+                        flatmate_name=s_in.flatmateName,
+                        theme=s_in.theme,
+                        last_backup_at=s_in.lastBackupAt,
+                        updated_at=s_in.updatedAt,
+                    )
+                )
+                applied += 1
+            elif s_in.updatedAt > existing_s.updated_at:
+                existing_s.monthly_budget_paise = s_in.monthlyBudgetPaise
+                existing_s.flatmate_name = s_in.flatmateName
+                existing_s.theme = s_in.theme
+                existing_s.last_backup_at = s_in.lastBackupAt
+                existing_s.updated_at = s_in.updatedAt
+                applied += 1
+
+        db.commit()
+
+        server_changes = fetch_user_bundle(user.id, since=payload.since, db=db)
+        return SyncResponse(serverTime=_iso_now(), appliedCount=applied, changes=server_changes)
+
+    return router

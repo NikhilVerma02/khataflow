@@ -1,0 +1,67 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    env_file:
+      - ./server/.env
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-khataflow} -d $${POSTGRES_DB:-khataflow}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: ./server
+    restart: unless-stopped
+    env_file:
+      - ./server/.env
+    environment:
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-khataflow}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-khataflow}
+      COOKIE_SECURE: "true"
+    depends_on:
+      db:
+        condition: service_healthy
+    expose:
+      - "8000"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    env_file:
+      - ./server/.env
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    env_file:
+      - ./server/.env
+    volumes:
+      - ./server/scripts/backup_db.sh:/backup_db.sh:ro
+      - ./backups:/backups
+    depends_on:
+      db:
+        condition: service_healthy
+    # Daily PostgreSQL backup loop (keeps last 30 days)
+    command: >
+      sh -c "chmod +x /backup_db.sh &&
+             while true; do
+               /backup_db.sh;
+               sleep 86400;
+             done"
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

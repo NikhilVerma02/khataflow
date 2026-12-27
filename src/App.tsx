@@ -1,0 +1,70 @@
+import { Wallet } from 'lucide-react';
+import { useEffect } from 'react';
+import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { AppShell } from './components/AppShell';
+import { ThemeProvider } from './components/ThemeProvider';
+import { ToastProvider } from './components/Toast';
+import { ensureSeeded, requestPersistentStorage } from './data';
+import { AddTransactionPage } from './features/add/AddTransactionPage';
+import { AdminPage } from './features/admin/AdminPage';
+import { AuthProvider, useAuth } from './features/auth/AuthContext';
+import { LoginPage } from './features/auth/LoginPage';
+import { HistoryPage } from './features/history/HistoryPage';
+import { HomePage } from './features/home/HomePage';
+import { PeoplePage } from './features/people/PeoplePage';
+import { SettingsPage } from './features/settings/SettingsPage';
+import { SummaryPage } from './features/summary/SummaryPage';
+
+function AppRoutes() {
+  const { status } = useAuth();
+
+  if (status === 'loading') {
+    return (
+      <div className="min-h-dvh bg-canvas flex flex-col items-center justify-center gap-3 text-ink">
+        <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-accent text-accent-contrast shadow-sm animate-pulse">
+          <Wallet className="h-6 w-6" />
+        </div>
+        <p className="text-sm font-medium text-ink-muted">Loading KhataFlow…</p>
+      </div>
+    );
+  }
+
+  if (status === 'unauthenticated') {
+    return <LoginPage />;
+  }
+
+  return (
+    <AppShell>
+      <Routes>
+        <Route path="/" element={<HomePage />} />
+        <Route path="/add" element={<AddTransactionPage />} />
+        <Route path="/edit/:id" element={<AddTransactionPage />} />
+        <Route path="/history" element={<HistoryPage />} />
+        <Route path="/people" element={<PeoplePage />} />
+        <Route path="/summary" element={<SummaryPage />} />
+        <Route path="/settings" element={<SettingsPage />} />
+        <Route path="/admin" element={<AdminPage />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </AppShell>
+  );
+}
+
+export function App() {
+  useEffect(() => {
+    void ensureSeeded();
+    void requestPersistentStorage();
+  }, []);
+
+  return (
+    <HashRouter>
+      <ThemeProvider>
+        <ToastProvider>
+          <AuthProvider>
+            <AppRoutes />
+          </AuthProvider>
+        </ToastProvider>
+      </ThemeProvider>
+    </HashRouter>
+  );
+}

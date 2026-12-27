@@ -1,0 +1,20 @@
+# Runtime dependencies (Python >= 3.11 required for google-genai)
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.32,<1.0
+pydantic>=2.9,<3.0
+python-dotenv>=1.0,<2.0
+google-genai>=1.0,<2.0
+
+# Phase 6 multi-user sync dependencies
+sqlalchemy>=2.0,<3.0
+alembic>=1.14,<2.0
+psycopg2-binary>=2.9,<3.0
+argon2-cffi>=23.1,<26.0
+
+# Phase 7 PDF bank/card statement import
+pdfplumber>=0.11,<1.0
+python-multipart>=0.0.12,<1.0
+
+# Test dependencies
+pytest>=8.3,<9.0
+httpx>=0.27,<1.0
