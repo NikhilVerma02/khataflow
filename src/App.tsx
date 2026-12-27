@@ -1,5 +1,5 @@
 import { Wallet } from 'lucide-react';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
 import { ThemeProvider } from './components/ThemeProvider';
@@ -16,15 +16,50 @@ import { SettingsPage } from './features/settings/SettingsPage';
 import { SummaryPage } from './features/summary/SummaryPage';
 
 function AppRoutes() {
-  const { status } = useAuth();
+  const { status, openLoginPage, continueOffline } = useAuth();
+  const [slowBoot, setSlowBoot] = useState(false);
+
+  useEffect(() => {
+    if (status !== 'loading') {
+      setSlowBoot(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setSlowBoot(true), 3000);
+    return () => window.clearTimeout(timer);
+  }, [status]);
 
   if (status === 'loading') {
     return (
-      <div className="min-h-dvh bg-canvas flex flex-col items-center justify-center gap-3 text-ink">
+      <div className="min-h-dvh aurora-canvas flex flex-col items-center justify-center gap-4 px-6 text-center text-ink">
         <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-accent text-accent-contrast shadow-sm animate-pulse">
           <Wallet className="h-6 w-6" />
         </div>
-        <p className="text-sm font-medium text-ink-muted">Loading KhataFlow…</p>
+        <div className="space-y-1">
+          <p className="text-sm font-semibold text-ink">Loading KhataFlow…</p>
+          {slowBoot && (
+            <p className="text-xs text-ink-muted max-w-xs">
+              Waking up the free Render server (~30s when idle). You can wait or jump right in:
+            </p>
+          )}
+        </div>
+        {slowBoot && (
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={openLoginPage}
+              className="rounded-xl bg-accent text-accent-contrast px-4 min-h-[40px] text-xs font-semibold cursor-pointer"
+            >
+              Sign in now
+            </button>
+            <button
+              type="button"
+              onClick={continueOffline}
+              className="rounded-xl border border-line bg-surface px-4 min-h-[40px] text-xs font-semibold text-ink cursor-pointer"
+            >
+              Continue offline
+            </button>
+          </div>
+        )}
       </div>
     );
   }

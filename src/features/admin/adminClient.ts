@@ -1,3 +1,5 @@
+import { buildAuthHeaders } from '../sync/syncClient';
+
 export interface AdminOverview {
   users: number;
   sessions: number;
@@ -55,6 +57,7 @@ async function parseError(res: Response): Promise<string> {
 export async function fetchAdminOverview(serverUrl: string): Promise<AdminOverview> {
   const res = await fetch(`${baseUrl(serverUrl)}/api/admin/overview`, {
     credentials: 'include',
+    headers: buildAuthHeaders(),
   });
   if (!res.ok) throw new Error(await parseError(res));
   return (await res.json()) as AdminOverview;
@@ -63,6 +66,7 @@ export async function fetchAdminOverview(serverUrl: string): Promise<AdminOvervi
 export async function fetchAdminUsers(serverUrl: string): Promise<AdminUserRow[]> {
   const res = await fetch(`${baseUrl(serverUrl)}/api/admin/users`, {
     credentials: 'include',
+    headers: buildAuthHeaders(),
   });
   if (!res.ok) throw new Error(await parseError(res));
   const data = (await res.json()) as { users: AdminUserRow[] };
@@ -76,7 +80,7 @@ export async function adminCreateUser(
 ): Promise<void> {
   const res = await fetch(`${baseUrl(serverUrl)}/api/admin/users`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+    headers: buildAuthHeaders({ 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken }),
     credentials: 'include',
     body: JSON.stringify(payload),
   });
@@ -91,7 +95,7 @@ export async function adminUpdateUser(
 ): Promise<void> {
   const res = await fetch(`${baseUrl(serverUrl)}/api/admin/users/${encodeURIComponent(userId)}`, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+    headers: buildAuthHeaders({ 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken }),
     credentials: 'include',
     body: JSON.stringify(payload),
   });
@@ -105,7 +109,7 @@ export async function adminDeleteUser(
 ): Promise<{ deletedRecords: number }> {
   const res = await fetch(`${baseUrl(serverUrl)}/api/admin/users/${encodeURIComponent(userId)}`, {
     method: 'DELETE',
-    headers: { 'X-CSRF-Token': csrfToken },
+    headers: buildAuthHeaders({ 'X-CSRF-Token': csrfToken }),
     credentials: 'include',
   });
   if (!res.ok) throw new Error(await parseError(res));
@@ -121,7 +125,7 @@ export async function adminPurgeUserData(
     `${baseUrl(serverUrl)}/api/admin/users/${encodeURIComponent(userId)}/purge-data`,
     {
       method: 'DELETE',
-      headers: { 'X-CSRF-Token': csrfToken },
+      headers: buildAuthHeaders({ 'X-CSRF-Token': csrfToken }),
       credentials: 'include',
     },
   );
@@ -137,6 +141,7 @@ export async function fetchAdminTable(
   const qs = userId ? `?userId=${encodeURIComponent(userId)}` : '';
   const res = await fetch(`${baseUrl(serverUrl)}/api/admin/tables/${table}${qs}`, {
     credentials: 'include',
+    headers: buildAuthHeaders(),
   });
   if (!res.ok) throw new Error(await parseError(res));
   return (await res.json()) as AdminTableResponse;
@@ -150,7 +155,7 @@ export async function adminCreateRow(
 ): Promise<void> {
   const res = await fetch(`${baseUrl(serverUrl)}/api/admin/tables/${table}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+    headers: buildAuthHeaders({ 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken }),
     credentials: 'include',
     body: JSON.stringify(payload),
   });
@@ -170,7 +175,7 @@ export async function adminUpdateRow(
     `${baseUrl(serverUrl)}/api/admin/tables/${table}/${encodeURIComponent(recordId)}${qs}`,
     {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+      headers: buildAuthHeaders({ 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken }),
       credentials: 'include',
       body: JSON.stringify(payload),
     },
@@ -190,7 +195,7 @@ export async function adminDeleteRow(
     `${baseUrl(serverUrl)}/api/admin/tables/${table}/${encodeURIComponent(recordId)}${qs}`,
     {
       method: 'DELETE',
-      headers: { 'X-CSRF-Token': csrfToken },
+      headers: buildAuthHeaders({ 'X-CSRF-Token': csrfToken }),
       credentials: 'include',
     },
   );
@@ -203,7 +208,7 @@ export async function adminPurgeAllData(
 ): Promise<void> {
   const res = await fetch(`${baseUrl(serverUrl)}/api/admin/purge-all`, {
     method: 'DELETE',
-    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+    headers: buildAuthHeaders({ 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken }),
     credentials: 'include',
     body: JSON.stringify({ confirm: 'DELETE_ALL' }),
   });

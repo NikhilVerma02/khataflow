@@ -15,9 +15,40 @@ import {
 import { addReminder } from '../reminders/remindersStore';
 
 const SYNC_STORAGE_KEY = 'khataflow.sync.config.v1';
+const SESSION_TOKEN_KEY = 'khataflow.session.token.v1';
 const DEFAULT_SERVER_URL = (
   (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() || 'http://localhost:8000'
 ).replace(/\/+$/, '');
+
+let memorySessionToken: string | null = null;
+
+export function saveSessionToken(token: string | null | undefined): void {
+  memorySessionToken = token && token.trim() ? token.trim() : null;
+  if (typeof window !== 'undefined' && window.sessionStorage) {
+    if (memorySessionToken) {
+      window.sessionStorage.setItem(SESSION_TOKEN_KEY, memorySessionToken);
+    } else {
+      window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
+    }
+  }
+}
+
+export function getSessionToken(): string | null {
+  if (memorySessionToken) return memorySessionToken;
+  if (typeof window !== 'undefined' && window.sessionStorage) {
+    const raw = window.sessionStorage.getItem(SESSION_TOKEN_KEY);
+    if (raw && raw.trim()) {
+      memorySessionToken = raw.trim();
+      return memorySessionToken;
+    }
+  }
+  return null;
+}
+
+export function buildAuthHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const token = getSessionToken();
+  return token ? { ...extra, Authorization: `Bearer ${token}` } : { ...extra };
+}
 
 export interface SyncConfig {
   serverUrl: string;
@@ -30,6 +61,7 @@ export interface SyncUser {
   email: string;
   csrfToken: string;
   isAdmin?: boolean;
+  sessionToken?: string | null;
 }
 
 export interface HouseholdConnectionInfo {
@@ -132,12 +164,23 @@ async function parseError(res: Response): Promise<string> {
 }
 
 export async function fetchCurrentUser(serverUrl: string): Promise<SyncUser | null> {
-  const res = await fetch(`${baseUrl(serverUrl)}/api/auth/me`, {
-    credentials: 'include',
-  });
-  if (res.status === 401) return null;
-  if (!res.ok) throw new Error(await parseError(res));
-  return (await res.json()) as SyncUser;
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), 14_000);
+  try {
+    const res = await fetch(`${baseUrl(serverUrl)}/api/auth/me`, {
+      credentials: 'include',
+      headers: buildAuthHeaders(),
+      signal: controller.signal,
+    });
+    if (res.status === 401) {
+      saveSessionToken(null);
+      return null;
+    }
+    if (!res.ok) throw new Error(await parseError(res));
+    return (await res.json()) as SyncUser;
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
 }
 
 export async function authRegister(
@@ -152,7 +195,9 @@ export async function authRegister(
     body: JSON.stringify({ email, password }),
   });
   if (!res.ok) throw new Error(await parseError(res));
-  return (await res.json()) as SyncUser;
+  const data = (await res.json()) as SyncUser;
+  if (data.sessionToken) saveSessionToken(data.sessionToken);
+  return data;
 }
 
 export async function authLogin(
@@ -167,32 +212,40 @@ export async function authLogin(
     body: JSON.stringify({ email, password }),
   });
   if (!res.ok) throw new Error(await parseError(res));
-  return (await res.json()) as SyncUser;
+  const data = (await res.json()) as SyncUser;
+  if (data.sessionToken) saveSessionToken(data.sessionToken);
+  return data;
 }
 
 export async function authLogout(serverUrl: string, csrfToken?: string): Promise<void> {
   const token = csrfToken || readCsrfCookie() || '';
-  const res = await fetch(`${baseUrl(serverUrl)}/api/auth/logout`, {
-    method: 'POST',
-    headers: { 'X-CSRF-Token': token },
-    credentials: 'include',
-  });
-  if (!res.ok && res.status !== 401) throw new Error(await parseError(res));
+  try {
+    const res = await fetch(`${baseUrl(serverUrl)}/api/auth/logout`, {
+      method: 'POST',
+      headers: buildAuthHeaders({ 'X-CSRF-Token': token }),
+      credentials: 'include',
+    });
+    if (!res.ok && res.status !== 401) throw new Error(await parseError(res));
+  } finally {
+    saveSessionToken(null);
+  }
 }
 
 export async function deleteServerAccount(serverUrl: string, csrfToken?: string): Promise<void> {
   const token = csrfToken || readCsrfCookie() || '';
   const res = await fetch(`${baseUrl(serverUrl)}/api/auth/account`, {
     method: 'DELETE',
-    headers: { 'X-CSRF-Token': token },
+    headers: buildAuthHeaders({ 'X-CSRF-Token': token }),
     credentials: 'include',
   });
   if (!res.ok) throw new Error(await parseError(res));
+  saveSessionToken(null);
 }
 
 export async function downloadServerExport(serverUrl: string): Promise<void> {
   const res = await fetch(`${baseUrl(serverUrl)}/api/sync/export`, {
     credentials: 'include',
+    headers: buildAuthHeaders(),
   });
   if (!res.ok) throw new Error(await parseError(res));
   const json = await res.text();
@@ -202,6 +255,7 @@ export async function downloadServerExport(serverUrl: string): Promise<void> {
 export async function fetchHouseholdStatus(serverUrl: string): Promise<HouseholdStatus> {
   const res = await fetch(`${baseUrl(serverUrl)}/api/household`, {
     credentials: 'include',
+    headers: buildAuthHeaders(),
   });
   if (!res.ok) throw new Error(await parseError(res));
   const data = (await res.json()) as Partial<HouseholdStatus>;
@@ -221,10 +275,10 @@ export async function createHouseholdInvite(
   const token = csrfToken || readCsrfCookie() || '';
   const res = await fetch(`${baseUrl(serverUrl)}/api/household/invite`, {
     method: 'POST',
-    headers: {
+    headers: buildAuthHeaders({
       'Content-Type': 'application/json',
       'X-CSRF-Token': token,
-    },
+    }),
     credentials: 'include',
     body: JSON.stringify({ partnerEmail: partnerEmail.trim() || null }),
   });
@@ -240,10 +294,10 @@ export async function acceptHouseholdInvite(
   const token = csrfToken || readCsrfCookie() || '';
   const res = await fetch(`${baseUrl(serverUrl)}/api/household/accept`, {
     method: 'POST',
-    headers: {
+    headers: buildAuthHeaders({
       'Content-Type': 'application/json',
       'X-CSRF-Token': token,
-    },
+    }),
     credentials: 'include',
     body: JSON.stringify(payload),
   });
@@ -260,7 +314,7 @@ export async function disconnectHousehold(
   const qs = connectionId ? `?connectionId=${encodeURIComponent(connectionId)}` : '';
   const res = await fetch(`${baseUrl(serverUrl)}/api/household${qs}`, {
     method: 'DELETE',
-    headers: { 'X-CSRF-Token': token },
+    headers: buildAuthHeaders({ 'X-CSRF-Token': token }),
     credentials: 'include',
   });
   if (!res.ok) throw new Error(await parseError(res));
@@ -430,10 +484,10 @@ export async function runIncrementalSync(
     const token = csrfToken || readCsrfCookie() || '';
     const res = await fetch(`${baseUrl(serverUrl)}/api/sync`, {
       method: 'POST',
-      headers: {
+      headers: buildAuthHeaders({
         'Content-Type': 'application/json',
         'X-CSRF-Token': token,
-      },
+      }),
       credentials: 'include',
       body: JSON.stringify({ since, changes: outgoing }),
     });
@@ -584,10 +638,10 @@ export async function runIncrementalSync(
 
           const sRes = await fetch(`${baseUrl(serverUrl)}/api/household/sync`, {
             method: 'POST',
-            headers: {
+            headers: buildAuthHeaders({
               'Content-Type': 'application/json',
               'X-CSRF-Token': token,
-            },
+            }),
             credentials: 'include',
             body: JSON.stringify({ since: sharedSince, entries: outgoingShared }),
           });

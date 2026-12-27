@@ -143,6 +143,15 @@ class TestAdminConsoleAPI(unittest.TestCase):
         self.assertEqual(patch_u.status_code, 200)
         self._login("alice@example.com", "newPassword!2")
 
+        # Also verify Bearer sessionToken auth works with NO cookies (cross-domain 3P cookie block simulation)
+        bearer_client = TestClient(self.app)
+        self.assertTrue(bool(admin_data.get("sessionToken")))
+        bearer_res = bearer_client.get(
+            "/api/admin/overview",
+            headers={"Authorization": f"Bearer {admin_data['sessionToken']}"},
+        )
+        self.assertEqual(bearer_res.status_code, 200)
+
         # Admin cannot accidentally delete themselves
         self.assertEqual(
             admin.delete(f"/api/admin/users/{admin_data['id']}", headers=csrf).status_code,

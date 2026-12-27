@@ -22,6 +22,7 @@ from .auth import (
     CSRF_HEADER_NAME,
     SESSION_COOKIE_NAME,
     clear_session_cookies,
+    extract_session_token,
     generate_csrf_token,
     generate_session_token,
     hash_password,
@@ -94,14 +95,16 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
 
     def get_current_session(
         kf_session: Optional[str] = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+        authorization: Optional[str] = Header(default=None, alias="Authorization"),
         db: Session = Depends(db_dep),
     ) -> tuple[User, UserSession]:
-        if not kf_session:
+        raw_token = extract_session_token(kf_session, authorization)
+        if not raw_token:
             raise HTTPException(
                 status_code=401,
                 detail={"code": "unauthenticated", "message": "Please sign in."},
             )
-        token_hash = hash_session_token(kf_session)
+        token_hash = hash_session_token(raw_token)
         sess = db.execute(
             select(UserSession).where(UserSession.token_hash == token_hash)
         ).scalar_one_or_none()
@@ -152,6 +155,7 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
             email=user.email,
             csrfToken=csrf_token,
             isAdmin=bool(user.is_admin),
+            sessionToken=raw_token,
         )
 
     def fetch_user_bundle(user_id: str, since: Optional[str], db: Session) -> SyncBundle:

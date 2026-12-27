@@ -20,7 +20,13 @@ from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Query
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
-from .auth import CSRF_HEADER_NAME, SESSION_COOKIE_NAME, hash_session_token, verify_csrf
+from .auth import (
+    CSRF_HEADER_NAME,
+    SESSION_COOKIE_NAME,
+    extract_session_token,
+    hash_session_token,
+    verify_csrf,
+)
 from .database import get_db_session
 from .models import HouseholdConnection, SharedEntry, User, UserSession
 from .sync_schemas import (
@@ -59,14 +65,16 @@ def build_household_router(session_factory) -> APIRouter:
 
     def get_current_session(
         kf_session: Optional[str] = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+        authorization: Optional[str] = Header(default=None, alias="Authorization"),
         db: Session = Depends(db_dep),
     ) -> tuple[User, UserSession]:
-        if not kf_session:
+        raw_token = extract_session_token(kf_session, authorization)
+        if not raw_token:
             raise HTTPException(
                 status_code=401,
                 detail={"code": "unauthenticated", "message": "Please sign in."},
             )
-        token_hash = hash_session_token(kf_session)
+        token_hash = hash_session_token(raw_token)
         sess = db.execute(
             select(UserSession).where(UserSession.token_hash == token_hash)
         ).scalar_one_or_none()

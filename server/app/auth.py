@@ -41,6 +41,16 @@ def hash_session_token(raw_token: str) -> str:
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
+def extract_session_token(cookie_token: str | None, authorization: str | None) -> str | None:
+    """Accepts either Authorization: Bearer <token> (for cross-domain browsers blocking 3P cookies)
+    or the HttpOnly kf_session cookie."""
+    if authorization and authorization.lower().startswith("bearer "):
+        tok = authorization[7:].strip()
+        if tok:
+            return tok
+    return cookie_token or None
+
+
 def verify_csrf(header_token: str | None, expected_token: str) -> bool:
     if not header_token or not expected_token:
         return False

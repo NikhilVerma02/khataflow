@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from .auth import (
     CSRF_HEADER_NAME,
     SESSION_COOKIE_NAME,
+    extract_session_token,
     hash_password,
     hash_session_token,
     verify_csrf,
@@ -210,15 +211,17 @@ def build_admin_router(_settings: ServerSettings, session_factory) -> APIRouter:
 
     def require_admin(
         kf_session: Optional[str] = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+        authorization: Optional[str] = Header(default=None, alias="Authorization"),
         db: Session = Depends(db_dep),
     ) -> tuple[User, UserSession]:
-        if not kf_session:
+        raw_token = extract_session_token(kf_session, authorization)
+        if not raw_token:
             raise HTTPException(
                 status_code=401,
                 detail={"code": "unauthenticated", "message": "Please sign in as admin."},
             )
         sess = db.execute(
-            select(UserSession).where(UserSession.token_hash == hash_session_token(kf_session))
+            select(UserSession).where(UserSession.token_hash == hash_session_token(raw_token))
         ).scalar_one_or_none()
         if not sess or _ensure_utc(sess.expires_at) <= datetime.now(timezone.utc):
             raise HTTPException(

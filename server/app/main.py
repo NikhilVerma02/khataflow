@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select
 
 from .admin_routes import build_admin_router, ensure_admin_user
-from .auth import SESSION_COOKIE_NAME, hash_session_token
+from .auth import SESSION_COOKIE_NAME, extract_session_token, hash_session_token
 from .config import ServerSettings, load_settings
 from .database import Base, build_engine, build_session_factory
 from .household_routes import build_household_router
@@ -61,17 +61,19 @@ def create_app(
         allow_origins=list(cfg.allowed_origins),
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", "X-Access-Token", "X-CSRF-Token"],
+        allow_headers=["Content-Type", "X-Access-Token", "X-CSRF-Token", "Authorization"],
     )
 
     def require_auth_and_rate_limit(
         request: Request,
         x_access_token: Optional[str] = Header(default=None, alias="X-Access-Token"),
         kf_session: Optional[str] = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+        authorization: Optional[str] = Header(default=None, alias="Authorization"),
     ) -> None:
         authorized = verify_access_token(x_access_token, cfg.api_access_token)
-        if not authorized and kf_session:
-            token_hash = hash_session_token(kf_session)
+        raw_session = extract_session_token(kf_session, authorization)
+        if not authorized and raw_session:
+            token_hash = hash_session_token(raw_session)
             with session_factory() as db:
                 sess = db.execute(
                     select(UserSession).where(UserSession.token_hash == token_hash)

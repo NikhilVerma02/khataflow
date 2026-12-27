@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isValidLocalDate, isValidYearMonth } from '../../domain';
+import { buildAuthHeaders } from '../sync/syncClient';
 import type { LLMConfig } from './llmConfig';
 
 const rupeeStrSchema = z
@@ -122,9 +123,9 @@ async function postJson<T>(
   const controller = new AbortController();
   const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
 
-  const headers: Record<string, string> = {
+  const headers: Record<string, string> = buildAuthHeaders({
     'Content-Type': 'application/json',
-  };
+  });
   if (config.accessToken.trim()) {
     headers['X-Access-Token'] = config.accessToken.trim();
   }

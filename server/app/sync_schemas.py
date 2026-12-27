@@ -43,6 +43,7 @@ class UserPublic(BaseModel):
     email: str
     csrfToken: str
     isAdmin: bool = False
+    sessionToken: Optional[str] = None
 
 
 class SyncPaymentSource(BaseModel):
