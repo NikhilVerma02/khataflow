@@ -21,12 +21,15 @@ import {
   listTransactions,
 } from '../../data';
 import { getTodayLocalDate } from '../../domain';
+import { fetchAdminOverview, fetchAdminUsers } from '../admin/adminClient';
+import { useAuth } from '../auth/AuthContext';
 import { requestRagChat } from '../llm/llmClient';
 import { loadLLMConfig } from '../llm/llmConfig';
 import {
   answerLocallyWithRag,
   buildRagChunks,
   retrieveRelevantChunks,
+  type RagAdminStats,
   type RagChunk,
   type RagSnapshot,
 } from './localRag';
@@ -51,7 +54,10 @@ const SUGGESTIONS = [
   'How much budget is left?',
 ] as const;
 
-async function loadRagSnapshot(): Promise<RagSnapshot> {
+async function loadRagSnapshot(
+  isAdmin: boolean,
+  serverUrl: string,
+): Promise<RagSnapshot> {
   const today = getTodayLocalDate();
   const [
     transactions,
@@ -74,6 +80,20 @@ async function loadRagSnapshot(): Promise<RagSnapshot> {
     listSavingsGoals(),
     getSettings(),
   ]);
+
+  let adminStats: RagAdminStats | null = null;
+  if (isAdmin && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+    try {
+      const [ov, users] = await Promise.all([
+        fetchAdminOverview(serverUrl),
+        fetchAdminUsers(serverUrl),
+      ]);
+      adminStats = { ...ov, userEmails: users.map((u) => u.email) };
+    } catch {
+      // Ignore silently if offline or unreachable
+    }
+  }
+
   return {
     today,
     transactions,
@@ -85,6 +105,7 @@ async function loadRagSnapshot(): Promise<RagSnapshot> {
     recurring,
     goals,
     settings,
+    adminStats,
   };
 }
 
@@ -103,19 +124,23 @@ function WelcomeMessage(): ChatMessage {
  * - Seamlessly falls back to the private offline local RAG engine & recommendations advisor.
  */
 export function FinanceChatbot() {
+  const { user, serverUrl } = useAuth();
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [aiReady, setAiReady] = useState(() => {
+    const cfg = loadLLMConfig();
+    return Boolean(cfg.enabled && cfg.consentAcceptedAt && cfg.accessToken.trim());
+  });
   const [messages, setMessages] = useState<ChatMessage[]>(() => [WelcomeMessage()]);
   const [expandedSourcesId, setExpandedSourcesId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const llmConfig = loadLLMConfig();
-  const aiReady = Boolean(llmConfig.enabled && llmConfig.consentAcceptedAt && llmConfig.accessToken.trim());
-
   useEffect(() => {
     if (!open) return;
+    const cfg = loadLLMConfig();
+    setAiReady(Boolean(cfg.enabled && cfg.consentAcceptedAt && cfg.accessToken.trim()));
     window.setTimeout(() => inputRef.current?.focus(), 80);
   }, [open]);
 
@@ -139,7 +164,7 @@ export function FinanceChatbot() {
     setBusy(true);
 
     try {
-      const snap = await loadRagSnapshot();
+      const snap = await loadRagSnapshot(Boolean(user?.isAdmin), serverUrl);
       const cfg = loadLLMConfig();
       const canUseGemini = Boolean(
         cfg.enabled &&

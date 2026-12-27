@@ -120,4 +120,33 @@ describe('localRag', () => {
     expect(cardAns.answer).toContain('₹6,500');
     expect(cardAns.highlights.join(' ')).toContain('RuPay Coral');
   });
+
+  it('handles greetings, admin user counts, and unmatched prompts distinctly', () => {
+    const snap = makeSnapshot();
+    snap.adminStats = {
+      users: 3,
+      sessions: 2,
+      transactions: 14,
+      sharedEntries: 4,
+      connections: 1,
+      paymentSources: 2,
+      paymentApps: 3,
+      categories: 5,
+      recurringExpenses: 1,
+      savingsGoals: 1,
+      userEmails: ['admin', 'nikhil@example.com', 'ashu@example.com'],
+    };
+
+    const hi = answerLocallyWithRag(snap, 'Hi');
+    expect(hi.answer).toContain('3 registered users');
+    expect(hi.answer).not.toContain('don’t have any expenses');
+
+    const usersAns = answerLocallyWithRag(snap, 'How many users I have for now?');
+    expect(usersAns.answer).toContain('3 registered users');
+    expect(usersAns.highlights.join(' ')).toContain('nikhil@example.com');
+
+    const other = answerLocallyWithRag(snap, 'What is the weather in Goa?');
+    expect(other.answer).toContain('didn’t find a specific match');
+    expect(other.answer).not.toContain('don’t have any expenses');
+  });
 });

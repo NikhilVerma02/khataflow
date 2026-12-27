@@ -26,6 +26,20 @@ import {
   type Transaction,
 } from '../../domain';
 
+export interface RagAdminStats {
+  users: number;
+  sessions: number;
+  transactions: number;
+  sharedEntries: number;
+  connections: number;
+  paymentSources: number;
+  paymentApps: number;
+  categories: number;
+  recurringExpenses: number;
+  savingsGoals: number;
+  userEmails: string[];
+}
+
 export interface RagSnapshot {
   today: LocalDate;
   transactions: Transaction[];
@@ -37,6 +51,7 @@ export interface RagSnapshot {
   recurring: RecurringExpense[];
   goals: SavingsGoal[];
   settings: Settings;
+  adminStats?: RagAdminStats | null;
 }
 
 export interface RagChunk {
@@ -306,7 +321,18 @@ export function buildRagChunks(
     });
   }
 
-  // 11. Transaction-level chunks (most recent 60 for keyword RAG retrieval)
+  // 11. Admin platform overview (only when signed in as Admin and never sent to cloud Gemini)
+  if (snap.adminStats && !anonymize) {
+    chunks.push({
+      id: 'admin-overview',
+      title: 'Admin database stats',
+      text: `Live database totals: ${snap.adminStats.users} users (${snap.adminStats.userEmails.slice(0, 12).join(', ')}), ${snap.adminStats.transactions} transactions, ${snap.adminStats.sharedEntries} shared splits, ${snap.adminStats.connections} household connections, ${snap.adminStats.paymentSources} cards/banks, ${snap.adminStats.categories} categories, ${snap.adminStats.recurringExpenses} recurring bills, ${snap.adminStats.savingsGoals} savings goals.`,
+      keywords: ['user', 'users', 'account', 'accounts', 'admin', 'database', 'db', 'total', 'how', 'many', 'registered', 'everyone'],
+      alwaysInclude: true,
+    });
+  }
+
+  // 12. Transaction-level chunks (most recent 60 for keyword RAG retrieval)
   for (const tx of snap.transactions.slice(0, 60)) {
     if (tx.deletedAt) continue;
     const cat = tx.categoryId ? (catMap.get(tx.categoryId) ?? 'Other') : 'Other';
@@ -431,7 +457,8 @@ export function answerLocallyWithRag(
   question: string,
   fallbackNote?: string,
 ): RagAnswer {
-  const q = question.toLowerCase();
+  const q = question.toLowerCase().trim();
+  const qClean = q.replace(/[!.,?]+/g, '').trim();
   const currentMonth = getYearMonth(snap.today);
   const monthLabel = formatDisplayMonth(currentMonth);
   const summary = computeCalendarMonthSummary(snap.transactions, currentMonth);
@@ -444,7 +471,7 @@ export function answerLocallyWithRag(
   const catMap = new Map(snap.categories.map((c) => [c.id, c.name]));
   const allChunks = buildRagChunks(snap, { anonymizeForCloud: false });
   const retrieved = retrieveRelevantChunks(allChunks, question, 8);
-  const recommendations = generateSmartRecommendations(snap);
+  let recommendations = generateSmartRecommendations(snap);
   const highlights: string[] = [];
 
   let answer: string;
@@ -458,7 +485,56 @@ export function answerLocallyWithRag(
     q.includes(c.name.toLowerCase()),
   );
 
-  if (matchedMerchant) {
+  // Greeting / small talk intents
+  if (/^(hi|hii+|hello|hey|namaste|good morning|good afternoon|good evening|yo|sup)$/.test(qClean)) {
+    const activePeople = snap.people.filter((p) => !p.archived).length;
+    answer = snap.adminStats
+      ? `Hey Admin! You’re live on KhataFlow with ${snap.adminStats.users} registered ${snap.adminStats.users === 1 ? 'user' : 'users'} and ${snap.adminStats.transactions} synced transactions. Ask me about users, splits, spending, cards, or budgets!`
+      : `Hey! I’m KhataFlow AI. So far in ${monthLabel} you have ${summary.transactions.length} logged ${summary.transactions.length === 1 ? 'entry' : 'entries'} (${formatPaise(summary.myExpensePaise)} spent) and ${activePeople} split ${activePeople === 1 ? 'member' : 'members'}. What would you like to check?`;
+    recommendations = [];
+  } else if (/^(thanks|thank you|thx|ok|okay|cool|nice|great|bye)$/.test(qClean)) {
+    answer = 'Anytime! Tap me whenever you want to check spends, splits, card bills, or recommendations.';
+    recommendations = [];
+  } else if (q.includes('help') || q.includes('what can you do') || q.includes('who are you')) {
+    answer = 'I can answer questions directly from your KhataFlow data — offline or with Gemini free-tier AI!';
+    highlights.push('Spending & category breakdowns (e.g. "Where do I spend most?")');
+    highlights.push('Split balances & member counts (e.g. "Who owes me money?")');
+    highlights.push('Credit card bills, due dates, recurring bills & savings goals');
+    if (snap.adminStats) {
+      highlights.push('Admin stats (e.g. "How many users do I have?")');
+    }
+    recommendations = [];
+  } else if (
+    q.includes('user') ||
+    q.includes('account') ||
+    q.includes('registered') ||
+    q.includes('member') ||
+    q.includes('people') ||
+    q.includes('friend') ||
+    q.includes('how many')
+  ) {
+    if (snap.adminStats) {
+      answer = `You currently have ${snap.adminStats.users} registered ${snap.adminStats.users === 1 ? 'user' : 'users'} in your database (including admin).`;
+      if (snap.adminStats.userEmails.length > 0) {
+        highlights.push(`Accounts: ${snap.adminStats.userEmails.slice(0, 8).join(', ')}`);
+      }
+      highlights.push(`Synced transactions: ${snap.adminStats.transactions}`);
+      highlights.push(`Shared splits: ${snap.adminStats.sharedEntries} · Connections: ${snap.adminStats.connections}`);
+      recommendations = [];
+    } else {
+      const activePeople = snap.people.filter((p) => !p.archived);
+      const connected = activePeople.filter((p) => Boolean(p.connectionId));
+      answer = `You have ${activePeople.length} split ${activePeople.length === 1 ? 'member' : 'members'} saved (${connected.length} connected for 2-way sync).`;
+      for (const p of activePeople.slice(0, 5)) {
+        highlights.push(`${p.name}${p.connectionId ? ' (Connected)' : ' (Local)'}`);
+      }
+      if (activePeople.length === 0) {
+        recommendations = ['Open People → Add member to invite your flatmate or friend for 2-way split sync.'];
+      } else {
+        recommendations = [];
+      }
+    }
+  } else if (matchedMerchant) {
     answer = `In ${monthLabel}, you spent ${formatPaise(matchedMerchant.myExpensePaise)} (your share) at ${matchedMerchant.key} across ${matchedMerchant.count} ${matchedMerchant.count === 1 ? 'order' : 'orders'}.`;
     highlights.push(`Total paid at ${matchedMerchant.key}: ${formatPaise(matchedMerchant.amountPaise)}`);
   } else if (matchedCategory) {
@@ -537,8 +613,20 @@ export function answerLocallyWithRag(
         highlights.push(`${g.name}: ${formatPaise(g.savedPaise)} / ${formatPaise(g.targetPaise)} (${p.percentComplete}%)`);
       }
     }
-  } else {
-    // Full spend analysis & top categories default
+  } else if (q.includes('recurring') || q.includes('rent') || q.includes('subscription')) {
+    const activeRec = snap.recurring.filter((r) => r.active && !r.deletedAt);
+    if (activeRec.length === 0) {
+      answer = 'No recurring bills (like rent or subscriptions) are set up yet. You can add them in Settings.';
+    } else {
+      const total = activeRec.reduce((s, r) => s + r.amountPaise, 0);
+      answer = `You have ${activeRec.length} active recurring ${activeRec.length === 1 ? 'bill' : 'bills'} totaling ${formatPaise(total)} per cycle.`;
+      for (const r of activeRec.slice(0, 4)) {
+        highlights.push(`${r.name}: ${formatPaise(r.amountPaise)} (next ${formatDisplayDate(r.nextDueDate)})`);
+      }
+    }
+    recommendations = [];
+  } else if (q.includes('analy') || q.includes('recommend') || q.includes('suggest') || q.includes('summary') || q.includes('most') || q.includes('top') || q.includes('where') || q.includes('spend') || q.includes('expense') || q.includes('report')) {
+    // Full spend analysis & top categories
     const topCats = summary.byCategory.filter((c) => c.myExpensePaise > 0).slice(0, 3);
     if (summary.myExpensePaise === 0) {
       answer = `You don’t have any expenses logged in ${monthLabel} yet. Add a few entries and I’ll analyze your habits, card bills, and savings opportunities!`;
@@ -553,6 +641,17 @@ export function answerLocallyWithRag(
         highlights.push(`Top merchant: ${summary.byMerchant[0].key} (${formatPaise(summary.byMerchant[0].myExpensePaise)})`);
       }
     }
+  } else {
+    // Truly unmatched open-ended question in Local RAG mode
+    const activePeople = snap.people.filter((p) => !p.archived).length;
+    answer = `In offline Local RAG mode I answer data queries directly (I didn’t find a specific match for "${question.trim().slice(0, 80)}"). Try asking about spends, splits, card bills, budgets, or turn on Gemini RAG in Settings for open-ended AI chat!`;
+    highlights.push(`${monthLabel} spend: ${formatPaise(summary.myExpensePaise)} (${summary.transactions.length} entries)`);
+    if (snap.adminStats) {
+      highlights.push(`Total users: ${snap.adminStats.users} · Synced transactions: ${snap.adminStats.transactions}`);
+    } else {
+      highlights.push(`Split members: ${activePeople} · Cards: ${snap.sources.filter((s) => s.type === 'credit_card' && !s.archived).length}`);
+    }
+    recommendations = [];
   }
 
   return {
