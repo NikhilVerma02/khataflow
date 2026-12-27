@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import {
   getSettings,
   listCardStatementMeta,
@@ -130,7 +131,7 @@ export function FinanceChatbot() {
   const [busy, setBusy] = useState(false);
   const [aiReady, setAiReady] = useState(() => {
     const cfg = loadLLMConfig();
-    return Boolean(cfg.enabled && cfg.consentAcceptedAt && cfg.accessToken.trim());
+    return Boolean(cfg.enabled && cfg.consentAcceptedAt && (cfg.accessToken.trim() || user));
   });
   const [messages, setMessages] = useState<ChatMessage[]>(() => [WelcomeMessage()]);
   const [expandedSourcesId, setExpandedSourcesId] = useState<string | null>(null);
@@ -140,9 +141,9 @@ export function FinanceChatbot() {
   useEffect(() => {
     if (!open) return;
     const cfg = loadLLMConfig();
-    setAiReady(Boolean(cfg.enabled && cfg.consentAcceptedAt && cfg.accessToken.trim()));
+    setAiReady(Boolean(cfg.enabled && cfg.consentAcceptedAt && (cfg.accessToken.trim() || user)));
     window.setTimeout(() => inputRef.current?.focus(), 80);
-  }, [open]);
+  }, [open, user]);
 
   useEffect(() => {
     if (!open) return;
@@ -169,7 +170,7 @@ export function FinanceChatbot() {
       const canUseGemini = Boolean(
         cfg.enabled &&
           cfg.consentAcceptedAt &&
-          cfg.accessToken.trim() &&
+          (cfg.accessToken.trim() || user) &&
           cfg.backendUrl.trim() &&
           (typeof navigator === 'undefined' || navigator.onLine !== false),
       );
@@ -178,15 +179,19 @@ export function FinanceChatbot() {
         const cloudChunks = buildRagChunks(snap, { anonymizeForCloud: true });
         const retrieved = retrieveRelevantChunks(cloudChunks, question, 14);
         try {
-          const res = await requestRagChat(cfg, {
-            question,
-            today: snap.today,
-            contextChunks: retrieved.map((c) => `${c.title}: ${c.text}`),
-            history: nextHistory
-              .filter((m) => m.id !== 'welcome')
-              .slice(-6)
-              .map((m) => ({ role: m.role, text: m.text.slice(0, 500) })),
-          });
+          const res = await requestRagChat(
+            cfg,
+            {
+              question,
+              today: snap.today,
+              contextChunks: retrieved.map((c) => `${c.title}: ${c.text}`),
+              history: nextHistory
+                .filter((m) => m.id !== 'welcome')
+                .slice(-6)
+                .map((m) => ({ role: m.role, text: m.text.slice(0, 500) })),
+            },
+            Boolean(user),
+          );
           setMessages((prev) => [
             ...prev,
             {
@@ -281,9 +286,20 @@ export function FinanceChatbot() {
                   </span>
                 </div>
                 <p className="text-[11px] text-teal-100/75 truncate mt-1">
-                  {aiReady
-                    ? 'Powered by your data + Gemini free tier'
-                    : 'Private offline answers & recommendations'}
+                  {aiReady ? (
+                    'Powered by your data + Gemini free tier'
+                  ) : (
+                    <>
+                      Private offline mode ·{' '}
+                      <Link
+                        to="/settings"
+                        onClick={() => setOpen(false)}
+                        className="underline font-semibold text-teal-200 hover:text-white"
+                      >
+                        Turn on Gemini
+                      </Link>
+                    </>
+                  )}
                 </p>
               </div>
             </div>

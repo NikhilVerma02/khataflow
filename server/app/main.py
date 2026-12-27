@@ -5,19 +5,23 @@ Privacy guarantee: never logs request bodies, prompts, passwords, or expense dat
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import logging
 from typing import Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy import select
 
 from .admin_routes import build_admin_router, ensure_admin_user
+from .auth import SESSION_COOKIE_NAME, hash_session_token
 from .config import ServerSettings, load_settings
 from .database import Base, build_engine, build_session_factory
 from .household_routes import build_household_router
 from .import_routes import build_import_router
 from .llm import GeminiLLMClient, LLMProvider, LLMServiceError
+from .models import UserSession
 from .schemas import (
     AskDataQuery,
     AskDataRequest,
@@ -63,8 +67,24 @@ def create_app(
     def require_auth_and_rate_limit(
         request: Request,
         x_access_token: Optional[str] = Header(default=None, alias="X-Access-Token"),
+        kf_session: Optional[str] = Cookie(default=None, alias=SESSION_COOKIE_NAME),
     ) -> None:
-        if not verify_access_token(x_access_token, cfg.api_access_token):
+        authorized = verify_access_token(x_access_token, cfg.api_access_token)
+        if not authorized and kf_session:
+            token_hash = hash_session_token(kf_session)
+            with session_factory() as db:
+                sess = db.execute(
+                    select(UserSession).where(UserSession.token_hash == token_hash)
+                ).scalar_one_or_none()
+                if sess:
+                    exp = (
+                        sess.expires_at.replace(tzinfo=timezone.utc)
+                        if sess.expires_at.tzinfo is None
+                        else sess.expires_at.astimezone(timezone.utc)
+                    )
+                    authorized = exp > datetime.now(timezone.utc)
+
+        if not authorized:
             raise HTTPException(
                 status_code=401,
                 detail={"code": "unauthorized", "message": "Invalid or missing access token."},

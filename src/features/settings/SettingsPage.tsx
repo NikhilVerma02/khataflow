@@ -795,7 +795,7 @@ export function SettingsPage() {
               onChange={(e) => setLlmConfig((prev) => ({ ...prev, backendUrl: e.target.value }))}
             />
           </Field>
-          <Field label="Secret access token" htmlFor="llm-token" hint="Stored locally on this device only (never in backups).">
+          <Field label="Secret access token (optional when signed in)" htmlFor="llm-token" hint="Leave blank if you’re signed in with your account. Stored locally only.">
             <Input
               id="llm-token"
               type="password"

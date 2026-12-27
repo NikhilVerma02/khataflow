@@ -77,8 +77,9 @@ export async function requestRagChat(
     contextChunks: string[];
     history: Array<{ role: 'user' | 'assistant'; text: string }>;
   },
+  allowSessionAuth = false,
 ): Promise<RagChatResponse> {
-  return postJson(config, '/api/llm/rag-chat', input, ragChatResponseSchema, 22_000);
+  return postJson(config, '/api/llm/rag-chat', input, ragChatResponseSchema, 22_000, allowSessionAuth);
 }
 
 export class LLMClientError extends Error {
@@ -89,7 +90,7 @@ export class LLMClientError extends Error {
   }
 }
 
-function assertReady(config: LLMConfig): string {
+function assertReady(config: LLMConfig, allowSessionAuth = false): string {
   if (!config.enabled || !config.consentAcceptedAt) {
     throw new LLMClientError(
       'disabled',
@@ -103,7 +104,7 @@ function assertReady(config: LLMConfig): string {
   if (!baseUrl) {
     throw new LLMClientError('missing_url', 'Set your FastAPI backend URL in Settings.');
   }
-  if (!config.accessToken.trim()) {
+  if (!allowSessionAuth && !config.accessToken.trim()) {
     throw new LLMClientError('missing_token', 'Set your secret access token in Settings.');
   }
   return baseUrl;
@@ -115,19 +116,25 @@ async function postJson<T>(
   body: unknown,
   schema: z.ZodType<T>,
   timeoutMs = 18_000,
+  allowSessionAuth = false,
 ): Promise<T> {
-  const baseUrl = assertReady(config);
+  const baseUrl = assertReady(config, allowSessionAuth);
   const controller = new AbortController();
   const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (config.accessToken.trim()) {
+    headers['X-Access-Token'] = config.accessToken.trim();
+  }
 
   let response: Response;
   try {
     response = await fetch(`${baseUrl}${path}`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Access-Token': config.accessToken.trim(),
-      },
+      headers,
+      credentials: 'include',
       body: JSON.stringify(body),
       signal: controller.signal,
     });
