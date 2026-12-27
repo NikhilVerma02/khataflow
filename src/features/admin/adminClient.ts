@@ -16,6 +16,7 @@ export interface AdminOverview {
 export interface AdminUserRow {
   id: string;
   email: string;
+  username?: string | null;
   isAdmin: boolean;
   createdAt: string;
   updatedAt: string;

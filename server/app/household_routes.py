@@ -64,7 +64,9 @@ def _format_rupees(paise: int) -> str:
     return f"₹{int(rupees):,}" if paise % 100 == 0 else f"₹{rupees:,.2f}"
 
 
-def _display_name(email: str) -> str:
+def _display_name(email: str, username: Optional[str] = None) -> str:
+    if username and username.strip():
+        return username.strip()
     local = email.split("@")[0].replace(".", " ").replace("_", " ").replace("-", " ").strip()
     return local.title() if local else "Your friend"
 
@@ -136,15 +138,18 @@ def build_household_router(
         is_initiator = conn.user_a_id == current_user_id
         partner_id = conn.user_b_id if is_initiator else conn.user_a_id
         partner_email: Optional[str] = None
+        partner_username: Optional[str] = None
         if partner_id:
             partner = db.execute(select(User).where(User.id == partner_id)).scalar_one_or_none()
             partner_email = partner.email if partner else None
+            partner_username = partner.username if partner else None
         return HouseholdConnectionPublic(
             id=conn.id,
             status=conn.status,
             inviteCode=conn.invite_code,
             inviteEmail=conn.invite_email,
             partnerEmail=partner_email,
+            partnerUsername=partner_username,
             partnerUserId=partner_id,
             isInitiator=is_initiator,
             createdAt=conn.created_at,
@@ -253,7 +258,7 @@ def build_household_router(
                     settings=settings,
                     user_id=target_user.id,
                     title="New KhataFlow invite",
-                    body=f"{_display_name(user.email)} invited you to share split expenses.",
+                    body=f"{_display_name(user.email, user.username)} invited you to share split expenses.",
                     url="./#/people",
                     tag=f"invite-{conn.id}",
                 )
@@ -397,13 +402,17 @@ def build_household_router(
             return SharedSyncResponse(serverTime=_iso_now(), appliedCount=0, rejectedIds=[], entries=[])
 
         conn_by_id = {c.id: c for c in active_conns if c.user_b_id}
-        partner_info_by_conn: dict[str, tuple[str, Optional[str]]] = {}
+        partner_info_by_conn: dict[str, tuple[str, Optional[str], Optional[str]]] = {}
         for c in active_conns:
             if not c.user_b_id:
                 continue
             partner_id = c.user_b_id if c.user_a_id == user.id else c.user_a_id
             partner_row = db.execute(select(User).where(User.id == partner_id)).scalar_one_or_none()
-            partner_info_by_conn[c.id] = (partner_id, partner_row.email if partner_row else None)
+            partner_info_by_conn[c.id] = (
+                partner_id,
+                partner_row.email if partner_row else None,
+                partner_row.username if partner_row else None,
+            )
 
         default_conn = active_conns[0] if len(active_conns) == 1 else None
         server_now = _iso_now()
@@ -450,7 +459,7 @@ def build_household_router(
                 )
                 applied += 1
                 if not item.deletedAt:
-                    sender_name = _display_name(user.email)
+                    sender_name = _display_name(user.email, user.username)
                     if item.type == "settlement":
                         push_events.append((
                             partner_id,
@@ -496,7 +505,7 @@ def build_household_router(
                     existing.deleted_at = item.deletedAt
                     applied += 1
                     if not item.deletedAt:
-                        sender_name = _display_name(user.email)
+                        sender_name = _display_name(user.email, user.username)
                         push_events.append((
                             partner_id,
                             f"{sender_name} updated a split",
@@ -553,6 +562,7 @@ def build_household_router(
                     createdByUserId=r.created_by_user_id,
                     partnerUserId=partner_info_by_conn[r.connection_id][0],
                     partnerEmail=partner_info_by_conn[r.connection_id][1],
+                    partnerUsername=partner_info_by_conn[r.connection_id][2],
                     isMine=r.created_by_user_id == user.id,
                     paidByMe=r.paid_by_user_id == user.id,
                 )

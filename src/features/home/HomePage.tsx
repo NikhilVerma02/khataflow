@@ -47,6 +47,7 @@ import {
 } from '../../data';
 import {
   addMonths,
+  computeBalancesByPerson,
   computeBudgetAlert,
   computeBudgetStatus,
   computeCalendarMonthSummary,
@@ -66,6 +67,7 @@ import {
   getYearMonth,
   parseYearMonth,
 } from '../../domain';
+import { useAuth } from '../auth/AuthContext';
 import { displayNameFromEmail } from '../sync/syncClient';
 import { SettleUpModal } from './SettleUpModal';
 
@@ -89,6 +91,7 @@ function getGreeting(): string {
 export function HomePage() {
   const { showToast } = useToast();
   const { resolvedTheme } = useTheme();
+  const { user } = useAuth();
   const [settleOpen, setSettleOpen] = useState(false);
 
   const today = getTodayLocalDate();
@@ -165,6 +168,27 @@ export function HomePage() {
     [transactions, prevMonth],
   );
   const runningBalance = useMemo(() => computeRunningBalance(transactions), [transactions]);
+  const personBalances = useMemo(
+    () => computeBalancesByPerson(transactions, query.data?.people ?? []),
+    [transactions, query.data?.people],
+  );
+  const unsettledPeople = useMemo(
+    () => personBalances.filter((b) => b.balancePaise !== 0),
+    [personBalances],
+  );
+  const totalToGetPaise = useMemo(
+    () => personBalances.reduce((s, b) => (b.balancePaise > 0 ? s + b.balancePaise : s), 0),
+    [personBalances],
+  );
+  const totalToPayPaise = useMemo(
+    () => personBalances.reduce((s, b) => (b.balancePaise < 0 ? s + Math.abs(b.balancePaise) : s), 0),
+    [personBalances],
+  );
+  const connectedIds = useMemo(
+    () => new Set(activePeople.filter((p) => Boolean(p.connectionId)).map((p) => p.id)),
+    [activePeople],
+  );
+  const greetingName = user?.username?.trim() || '';
 
   const budget = useMemo(
     () =>
@@ -434,8 +458,8 @@ export function HomePage() {
     <div className="space-y-6">
       <PageHeader
         eyebrow={formatDisplayMonth(currentMonth)}
-        title={`${getGreeting()} 👋`}
-        subtitle="Your live spending pulse, budget safety, splits, and upcoming card bills."
+        title={greetingName ? `${getGreeting()}, ${greetingName} 👋` : `${getGreeting()} 👋`}
+        subtitle="Simple view of your own spending share, money to get, money to pay, and card bills."
         action={
           <div className="hidden sm:flex items-center gap-2.5">
             <Button variant="secondary" onClick={() => setSettleOpen(true)}>
@@ -613,8 +637,11 @@ export function HomePage() {
             <div className="space-y-2 min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-teal-100/75">
-                  My spend this month
+                  My share this month
                 </p>
+                <span className="rounded-full bg-white/12 border border-white/15 px-2 py-0.5 text-[10px] font-semibold text-teal-100">
+                  Only my share
+                </span>
                 {momDelta && (
                   <span
                     className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-bold tabular ${
@@ -637,15 +664,13 @@ export function HomePage() {
                 {formatPaise(monthSummary.myExpensePaise)}
               </p>
 
-              <p className="text-xs sm:text-[13px] text-teal-100/75 tabular pt-1">
-                Paid by me: <strong className="text-white">{formatPaise(monthSummary.totalPaidByMePaise)}</strong>
-                {monthSummary.expenseBalancePaise !== 0 && (
-                  <>
-                    {' '}·{' '}
-                    {monthSummary.expenseBalancePaise > 0
-                      ? `${flatmateName}'s share ${formatPaise(monthSummary.expenseBalancePaise)}`
-                      : `Includes ${formatPaise(Math.abs(monthSummary.expenseBalancePaise))} paid by ${flatmateName}`}
-                  </>
+              <p className="text-xs sm:text-[13px] text-teal-100/80 tabular pt-1 leading-relaxed">
+                I paid <strong className="text-white">{formatPaise(monthSummary.totalPaidByMePaise)}</strong>
+                {monthSummary.expenseBalancePaise > 0 && (
+                  <> − <strong className="text-teal-200">{formatPaise(monthSummary.expenseBalancePaise)}</strong> friends owe me</>
+                )}
+                {monthSummary.expenseBalancePaise < 0 && (
+                  <> + <strong className="text-amber-200">{formatPaise(Math.abs(monthSummary.expenseBalancePaise))}</strong> paid by friends for me</>
                 )}
               </p>
 
@@ -729,75 +754,89 @@ export function HomePage() {
 
         {/* Right column: Split Balance + 2x2 KPI Bento */}
         <div className="lg:col-span-5 flex flex-col gap-5 animate-enter stagger-2">
-          {/* Split Running Balance Card */}
+          {/* Money to Get & Money to Pay Card (overall + each person separately) */}
           <Card className="flex-1 flex flex-col justify-between gap-4 card-interactive">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <div
-                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${
-                    runningBalance > 0
-                      ? 'bg-accent-soft text-accent-ink'
-                      : runningBalance < 0
-                        ? 'bg-warn-soft text-warn'
-                        : 'bg-surface-subtle text-ink-muted'
-                  }`}
-                >
-                  <Users className="h-5 w-5" />
-                </div>
-                <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-ink-soft">
-                    {flatmateName} running balance
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-ink-soft inline-flex items-center gap-1.5">
+                  <Users className="h-3.5 w-3.5 text-accent-ink" />
+                  Friends &amp; flatmates
+                </p>
+                <span className="text-[11px] text-ink-soft">
+                  {connectedCount > 0 ? `${connectedCount} connected` : `${activePeople.length} saved`}
+                </span>
+              </div>
+
+              {/* Overall totals side by side */}
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="rounded-2xl bg-accent-soft/60 border border-accent/20 px-3.5 py-2.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-accent-ink">
+                    Money to get
                   </p>
-                  <p
-                    className={`text-2xl font-bold tracking-[-0.03em] tabular mt-0.5 ${
-                      runningBalance > 0
-                        ? 'text-accent-ink'
-                        : runningBalance < 0
-                          ? 'text-warn'
-                          : 'text-ink'
-                    }`}
-                  >
-                    {runningBalance === 0
-                      ? 'All settled up'
-                      : runningBalance > 0
-                        ? `${flatmateName} owes ${formatPaise(runningBalance)}`
-                        : `You owe ${formatPaise(Math.abs(runningBalance))}`}
+                  <p className="text-xl font-bold tabular text-accent-ink mt-0.5">
+                    {formatPaise(totalToGetPaise)}
+                  </p>
+                </div>
+                <div className="rounded-2xl bg-warn-soft/70 border border-warn/20 px-3.5 py-2.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-warn">
+                    Money to pay
+                  </p>
+                  <p className="text-xl font-bold tabular text-warn mt-0.5">
+                    {formatPaise(totalToPayPaise)}
                   </p>
                 </div>
               </div>
 
-              {/* Member avatar stack */}
-              {activePeople.length > 0 && (
-                <Link
-                  to="/people"
-                  title={`${activePeople.length} members (${connectedCount} connected)`}
-                  className="flex -space-x-2 shrink-0"
-                >
-                  {activePeople.slice(0, 3).map((p) => (
-                    <span
-                      key={p.id}
-                      className="relative flex h-8 w-8 items-center justify-center rounded-full bg-surface-subtle border-2 border-surface text-[11px] font-bold text-ink"
-                    >
-                      {(p.name[0] ?? '?').toUpperCase()}
-                      {p.connectionId && (
-                        <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-surface" />
-                      )}
-                    </span>
-                  ))}
-                  {activePeople.length > 3 && (
-                    <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent-soft border-2 border-surface text-[10px] font-bold text-accent-ink">
-                      +{activePeople.length - 3}
-                    </span>
-                  )}
-                </Link>
+              {/* Individual breakdown for every person */}
+              {unsettledPeople.length === 0 ? (
+                <p className="text-xs text-ink-muted py-1">
+                  All settled up! Nobody needs to pay anyone right now.
+                </p>
+              ) : (
+                <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
+                  {unsettledPeople.map((p) => {
+                    const isConnected = connectedIds.has(p.personId);
+                    const theyOweMe = p.balancePaise > 0;
+                    return (
+                      <div
+                        key={p.personId}
+                        className="flex items-center justify-between gap-2 rounded-xl bg-surface-subtle/65 px-3 py-2 text-xs"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface text-[10px] font-bold text-ink border border-line">
+                            {(p.name[0] ?? '?').toUpperCase()}
+                            {isConnected && (
+                              <span className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full bg-emerald-500 ring-1 ring-surface" />
+                            )}
+                          </span>
+                          <span className="font-semibold text-ink truncate">{p.name}</span>
+                        </div>
+                        <span
+                          className={`tabular font-semibold shrink-0 ${
+                            theyOweMe ? 'text-accent-ink' : 'text-warn'
+                          }`}
+                        >
+                          {theyOweMe
+                            ? `Will pay you ${formatPaise(p.balancePaise)}`
+                            : `You pay ${formatPaise(Math.abs(p.balancePaise))}`}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
               )}
             </div>
 
             <div className="flex items-center justify-between gap-2 pt-2 border-t border-line">
-              <p className="text-[11px] text-ink-soft">
-                {connectedCount > 0
-                  ? `${connectedCount} connected · 2-way live sync`
-                  : 'Across all months & settlements'}
+              <p className="text-[11px] text-ink-soft tabular">
+                Net:{' '}
+                <strong className={runningBalance > 0 ? 'text-accent-ink' : runningBalance < 0 ? 'text-warn' : 'text-ink'}>
+                  {runningBalance === 0
+                    ? 'Settled'
+                    : runningBalance > 0
+                      ? `+${formatPaise(runningBalance)} to get`
+                      : `${formatPaise(Math.abs(runningBalance))} to pay`}
+                </strong>
               </p>
               <div className="flex items-center gap-1.5">
                 <Link to="/people">

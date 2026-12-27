@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Request, Response
-from sqlalchemy import and_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from .auth import (
@@ -163,6 +163,7 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
         return UserPublic(
             id=user.id,
             email=user.email,
+            username=user.username,
             csrfToken=csrf_token,
             isAdmin=bool(user.is_admin),
             sessionToken=raw_token,
@@ -325,9 +326,19 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
                 status_code=409,
                 detail={"code": "email_exists", "message": "An account with this email already exists."},
             )
+        if payload.username:
+            dup_name = db.execute(
+                select(User).where(func.lower(User.username) == payload.username.lower())
+            ).scalar_one_or_none()
+            if dup_name:
+                raise HTTPException(
+                    status_code=409,
+                    detail={"code": "username_exists", "message": "That username is already taken. Try another one."},
+                )
         user = User(
             id=str(uuid.uuid4()),
             email=payload.email,
+            username=payload.username,
             password_hash=hash_password(payload.password),
         )
         db.add(user)
@@ -342,7 +353,15 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
         db: Session = Depends(db_dep),
     ) -> UserPublic:
         enforce_rate(request, auth_limiter)
-        user = db.execute(select(User).where(User.email == payload.email)).scalar_one_or_none()
+        ident = payload.email.strip().lower()
+        user = db.execute(
+            select(User).where(
+                or_(
+                    func.lower(User.email) == ident,
+                    func.lower(User.username) == ident,
+                )
+            )
+        ).scalar_one_or_none()
         if not user or not verify_password(payload.password, user.password_hash):
             raise HTTPException(
                 status_code=401,
@@ -392,6 +411,7 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
         return UserPublic(
             id=user.id,
             email=user.email,
+            username=user.username,
             csrfToken=sess.csrf_token,
             isAdmin=bool(user.is_admin),
         )

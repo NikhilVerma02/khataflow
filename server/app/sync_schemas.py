@@ -15,6 +15,7 @@ YM_RE = re.compile(r"^\d{4}-\d{2}$")
 class AuthCredentials(BaseModel):
     email: str = Field(..., min_length=3, max_length=255)
     password: str = Field(..., min_length=8, max_length=128)
+    username: Optional[str] = Field(default=None, max_length=60)
 
     @field_validator("email")
     @classmethod
@@ -22,6 +23,20 @@ class AuthCredentials(BaseModel):
         cleaned = v.strip().lower()
         if not EMAIL_RE.match(cleaned):
             raise ValueError("Enter a valid email address.")
+        return cleaned
+
+    @field_validator("username")
+    @classmethod
+    def normalize_username(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            return None
+        if len(cleaned) < 2:
+            raise ValueError("Username must be at least 2 characters.")
+        if "@" in cleaned:
+            raise ValueError("Username cannot contain '@'.")
         return cleaned
 
 
@@ -32,8 +47,8 @@ class LoginCredentials(BaseModel):
     @field_validator("email")
     @classmethod
     def normalize_login_id(cls, v: str) -> str:
-        cleaned = v.strip().lower()
-        if not cleaned or " " in cleaned:
+        cleaned = v.strip()
+        if not cleaned:
             raise ValueError("Enter a valid email or username.")
         return cleaned
 
@@ -41,6 +56,7 @@ class LoginCredentials(BaseModel):
 class UserPublic(BaseModel):
     id: str
     email: str
+    username: Optional[str] = None
     csrfToken: str
     isAdmin: bool = False
     sessionToken: Optional[str] = None
@@ -215,6 +231,7 @@ class HouseholdConnectionPublic(BaseModel):
     inviteCode: str
     inviteEmail: Optional[str] = None
     partnerEmail: Optional[str] = None
+    partnerUsername: Optional[str] = None
     partnerUserId: Optional[str] = None
     isInitiator: bool
     createdAt: str
@@ -258,6 +275,7 @@ class SharedEntryPublic(SharedEntryPayload):
     createdByUserId: str
     partnerUserId: str
     partnerEmail: Optional[str] = None
+    partnerUsername: Optional[str] = None
     isMine: bool
     paidByMe: bool
 

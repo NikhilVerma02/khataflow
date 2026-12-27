@@ -59,6 +59,7 @@ export interface SyncConfig {
 export interface SyncUser {
   id: string;
   email: string;
+  username?: string | null;
   csrfToken: string;
   isAdmin?: boolean;
   sessionToken?: string | null;
@@ -70,6 +71,7 @@ export interface HouseholdConnectionInfo {
   inviteCode: string;
   inviteEmail: string | null;
   partnerEmail: string | null;
+  partnerUsername?: string | null;
   partnerUserId: string | null;
   isInitiator: boolean;
   createdAt: string;
@@ -187,12 +189,17 @@ export async function authRegister(
   serverUrl: string,
   email: string,
   password: string,
+  username?: string,
 ): Promise<SyncUser> {
   const res = await fetch(`${baseUrl(serverUrl)}/api/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({
+      email,
+      password,
+      username: username?.trim() || undefined,
+    }),
   });
   if (!res.ok) throw new Error(await parseError(res));
   const data = (await res.json()) as SyncUser;
@@ -365,7 +372,7 @@ export async function syncConnectedPeopleLocally(
     for (const conn of connections) {
       if (!conn.partnerUserId) continue;
       const partnerEmail = conn.partnerEmail?.toLowerCase() ?? '';
-      const inferredName = displayNameFromEmail(conn.partnerEmail);
+      const inferredName = conn.partnerUsername?.trim() || displayNameFromEmail(conn.partnerEmail);
 
       let matched =
         activeLocal.find((p) => p.linkedUserId === conn.partnerUserId) ??
@@ -378,14 +385,17 @@ export async function syncConnectedPeopleLocally(
         );
 
       if (matched) {
+        const preferredName = conn.partnerUsername?.trim() || matched.name;
         const needsUpdate =
           matched.linkedUserId !== conn.partnerUserId ||
           matched.connectionId !== conn.id ||
           (conn.partnerEmail && matched.email !== conn.partnerEmail) ||
+          (conn.partnerUsername?.trim() && matched.name !== preferredName) ||
           matched.archived;
         if (needsUpdate) {
           matched = {
             ...matched,
+            name: preferredName,
             email: conn.partnerEmail ?? matched.email,
             linkedUserId: conn.partnerUserId,
             connectionId: conn.id,
@@ -690,6 +700,7 @@ export async function runIncrementalSync(
                 deletedAt: string | null;
                 partnerUserId: string;
                 partnerEmail: string | null;
+                partnerUsername?: string | null;
                 isMine: boolean;
                 paidByMe: boolean;
               }>;
@@ -733,7 +744,9 @@ export async function runIncrementalSync(
 
                   if (!entry.deletedAt) {
                     const partnerName =
-                      partnerPerson?.name ?? displayNameFromEmail(entry.partnerEmail);
+                      partnerPerson?.name ??
+                      entry.partnerUsername?.trim() ??
+                      displayNameFromEmail(entry.partnerEmail);
                     const impact = computeTransactionImpact(txRecord);
                     const shareNote =
                       entry.type === 'settlement'

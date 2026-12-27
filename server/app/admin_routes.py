@@ -77,6 +77,9 @@ def ensure_admin_user(session_factory, username: str, password: str) -> None:
         if "is_admin" not in cols:
             db.execute(text("ALTER TABLE users ADD COLUMN is_admin BOOLEAN NOT NULL DEFAULT FALSE"))
             db.commit()
+        if "username" not in cols:
+            db.execute(text("ALTER TABLE users ADD COLUMN username VARCHAR(60)"))
+            db.commit()
 
         existing = db.execute(select(User).where(User.email == clean_user)).scalar_one_or_none()
         now = datetime.now(timezone.utc)
@@ -313,6 +316,7 @@ def build_admin_router(_settings: ServerSettings, session_factory) -> APIRouter:
                 {
                     "id": u.id,
                     "email": u.email,
+                    "username": u.username,
                     "isAdmin": bool(u.is_admin),
                     "createdAt": _ensure_utc(u.created_at).isoformat().replace("+00:00", "Z"),
                     "updatedAt": _ensure_utc(u.updated_at).isoformat().replace("+00:00", "Z"),

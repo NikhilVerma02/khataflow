@@ -49,7 +49,7 @@ interface AuthContextValue {
   user: SyncUser | null;
   serverUrl: string;
   signIn: (serverUrl: string, email: string, password: string) => Promise<void>;
-  signUp: (serverUrl: string, email: string, password: string) => Promise<void>;
+  signUp: (serverUrl: string, email: string, password: string, username?: string) => Promise<void>;
   signOut: () => Promise<void>;
   signOutAll: () => Promise<void>;
   continueOffline: () => void;
@@ -135,8 +135,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const signUp = useCallback(
-    async (url: string, email: string, password: string) => {
-      const u = await authRegister(url, email, password);
+    async (url: string, email: string, password: string, username?: string) => {
+      const u = await authRegister(url, email, password, username);
       await finalizeSignIn(url, u);
     },
     [finalizeSignIn],

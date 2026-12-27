@@ -207,7 +207,7 @@ export function PeoplePage() {
       await runIncrementalSync(serverUrl, cfg.lastSyncedAt, user.csrfToken, user);
       await refreshHousehold();
       showToast({
-        message: `Connected with ${conn.partnerEmail ?? 'member'}! Splits now sync both ways.`,
+        message: `Connected with ${conn.partnerUsername ?? conn.partnerEmail ?? 'member'}! Splits now sync both ways.`,
         tone: 'success',
       });
     } catch (err) {
@@ -329,7 +329,10 @@ export function PeoplePage() {
         >
           <div className="text-sm">
             <p className="font-semibold text-ink">
-              Invite from <span className="text-accent-ink">{inc.partnerEmail ?? 'a member'}</span>
+              Invite from{' '}
+              <span className="text-accent-ink">
+                {inc.partnerUsername ?? inc.partnerEmail ?? 'a member'}
+              </span>
             </p>
             <p className="text-xs text-ink-muted">
               Accept to automatically share split expenses both ways.

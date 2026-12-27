@@ -311,6 +311,57 @@ class TestHouseholdSharedLedger(unittest.TestCase):
         self.assertEqual(len(changes["recurringExpenses"]), 1)
         self.assertEqual(len(changes["savingsGoals"]), 1)
 
+    def test_custom_username_signup_dual_login_and_partner_display(self) -> None:
+        c1 = TestClient(self.app)
+        reg1 = c1.post(
+            "/api/auth/register",
+            json={"email": "ashu.local@gmail.com", "username": "Ashu", "password": "strong-pass-1"},
+        )
+        self.assertEqual(reg1.status_code, 201)
+        self.assertEqual(reg1.json()["username"], "Ashu")
+
+        # Duplicate username rejected case-insensitively
+        c_dup = TestClient(self.app)
+        self.assertEqual(
+            c_dup.post(
+                "/api/auth/register",
+                json={"email": "other@gmail.com", "username": "ashu", "password": "strong-pass-1"},
+            ).status_code,
+            409,
+        )
+
+        # Login works with EITHER username OR email
+        c_u = TestClient(self.app)
+        self.assertEqual(
+            c_u.post("/api/auth/login", json={"email": "ashu", "password": "strong-pass-1"}).status_code,
+            200,
+        )
+        c_e = TestClient(self.app)
+        self.assertEqual(
+            c_e.post("/api/auth/login", json={"email": "ashu.local@gmail.com", "password": "strong-pass-1"}).status_code,
+            200,
+        )
+
+        # Connected partner receives custom partnerUsername (not email-derived "Ashu Local")
+        c2 = TestClient(self.app)
+        reg2 = c2.post(
+            "/api/auth/register",
+            json={"email": "nikhil.local@gmail.com", "username": "Nikhil", "password": "strong-pass-1"},
+        ).json()
+        inv = c2.post(
+            "/api/household/invite",
+            json={"partnerEmail": "ashu.local@gmail.com"},
+            headers={"X-CSRF-Token": reg2["csrfToken"]},
+        ).json()
+        conn = c1.post(
+            "/api/household/accept",
+            json={"inviteCode": inv["inviteCode"]},
+            headers={"X-CSRF-Token": reg1.json()["csrfToken"]},
+        ).json()
+        self.assertEqual(conn["partnerUsername"], "Nikhil")
+        c2_status = c2.get("/api/household").json()
+        self.assertEqual(c2_status["connections"][0]["partnerUsername"], "Ashu")
+
 
 if __name__ == "__main__":
     unittest.main()

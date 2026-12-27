@@ -552,7 +552,12 @@ export function AdminPage() {
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <p className="text-sm font-bold text-ink truncate">{u.email}</p>
+                      <p className="text-sm font-bold text-ink truncate">
+                        {u.username ? `${u.username}` : u.email}
+                      </p>
+                      {u.username && (
+                        <span className="text-xs text-ink-soft truncate">{u.email}</span>
+                      )}
                       {u.isAdmin && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-accent-soft text-accent-ink px-2 py-0.5 text-[10px] font-bold">
                           <Shield className="h-3 w-3" />

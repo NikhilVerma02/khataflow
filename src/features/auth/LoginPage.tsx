@@ -17,6 +17,7 @@ import { useAuth } from './AuthContext';
 export function LoginPage() {
   const { serverUrl: defaultUrl, signIn, signUp, continueOffline } = useAuth();
   const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -31,7 +32,7 @@ export function LoginPage() {
     setBusy(true);
     try {
       if (mode === 'register') {
-        await signUp(serverUrl, email.trim(), password);
+        await signUp(serverUrl, email.trim(), password, username.trim());
       } else {
         await signIn(serverUrl, email.trim(), password);
       }
@@ -175,6 +176,22 @@ export function LoginPage() {
             </div>
 
             <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+              {mode === 'register' && (
+                <Field label="Your name / username" htmlFor="auth-username">
+                  <Input
+                    id="auth-username"
+                    type="text"
+                    autoComplete="name"
+                    required
+                    minLength={2}
+                    maxLength={60}
+                    placeholder="e.g. Nikhil, Ashu, Sanjana"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                  />
+                </Field>
+              )}
+
               <Field
                 label={mode === 'login' ? 'Email or username' : 'Email'}
                 htmlFor="auth-email"
