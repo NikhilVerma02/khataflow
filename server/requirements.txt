@@ -15,6 +15,9 @@ argon2-cffi>=23.1,<26.0
 pdfplumber>=0.11,<1.0
 python-multipart>=0.0.12,<1.0
 
+# Closed-app Web Push notifications (standard W3C VAPID, $0 free)
+pywebpush>=2.0,<3.0
+
 # Test dependencies
 pytest>=8.3,<9.0
 httpx>=0.27,<1.0

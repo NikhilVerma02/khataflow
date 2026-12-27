@@ -41,7 +41,7 @@ import {
  */
 export function SyncSettingsCard() {
   const { showToast } = useToast();
-  const { signOut: authSignOut } = useAuth();
+  const { signOut: authSignOut, signOutAll: authSignOutAll } = useAuth();
   const [serverUrl, setServerUrl] = useState(() => loadSyncConfig().serverUrl);
   const [lastSyncedAt, setLastSyncedAt] = useState(() => loadSyncConfig().lastSyncedAt);
   const [user, setUser] = useState<SyncUser | null>(null);
@@ -199,6 +199,23 @@ export function SyncSettingsCard() {
     }
   };
 
+  const handleLogoutAll = async () => {
+    if (!window.confirm('Sign out from ALL devices (phones & laptops) and disable push on them?')) {
+      return;
+    }
+    setBusy(true);
+    try {
+      await authSignOutAll();
+      setUser(null);
+      setHousehold(null);
+      showToast({ message: 'Signed out from all devices', tone: 'success' });
+    } catch (err) {
+      setError(formatUserError(err, 'Could not sign out all devices.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleDeleteAccount = async () => {
     setBusy(true);
     try {
@@ -333,6 +350,9 @@ export function SyncSettingsCard() {
             <Button variant="secondary" disabled={busy} onClick={() => void handleLogout()}>
               <LogOut className="h-4 w-4" />
               Sign out
+            </Button>
+            <Button variant="ghost" disabled={busy} onClick={() => void handleLogoutAll()}>
+              Sign out all devices
             </Button>
           </div>
 

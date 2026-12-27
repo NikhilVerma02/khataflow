@@ -5,7 +5,9 @@ import { useToast } from '../../components/Toast';
 import { Button } from '../../components/ui';
 import { listPeople, listTransactions, useLiveQuery } from '../../data';
 import { computeBalancesByPerson, formatDisplayDate, formatPaise } from '../../domain';
+import { useAuth } from '../auth/AuthContext';
 import { shareOrCopyText } from '../summary/shareSummary';
+import { subscribeToWebPush } from './pushClient';
 import {
   buildBalanceReminderText,
   clearAllReminders,
@@ -24,6 +26,7 @@ import {
  */
 export function RemindersBell({ compact = false }: { compact?: boolean }) {
   const { showToast } = useToast();
+  const { user, serverUrl } = useAuth();
   const { reminders, unreadCount, permission } = useReminders();
   const [open, setOpen] = useState(false);
 
@@ -44,6 +47,13 @@ export function RemindersBell({ compact = false }: { compact?: boolean }) {
   const handleEnableNotifications = async () => {
     const res = await requestBrowserNotificationPermission();
     if (res === 'granted') {
+      if (user) {
+        const sub = await subscribeToWebPush(serverUrl, user.csrfToken);
+        if (sub.ok) {
+          showToast({ message: 'Lock-screen split push enabled!', tone: 'success' });
+          return;
+        }
+      }
       showToast({ message: 'Browser split reminders enabled!', tone: 'success' });
     } else if (res === 'denied') {
       showToast({ message: 'Blocked in browser settings. In-app reminders still work.' });

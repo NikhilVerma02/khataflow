@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Request, Response
 from sqlalchemy import and_, select
@@ -35,6 +35,7 @@ from .auth import (
 from .config import ServerSettings
 from .database import get_db_session
 from .models import (
+    PushSubscription,
     SyncedCardStatementMeta,
     SyncedCategory,
     SyncedPaymentApp,
@@ -116,6 +117,15 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
         user = db.execute(select(User).where(User.id == sess.user_id)).scalar_one_or_none()
         if not user:
             raise HTTPException(status_code=401, detail={"code": "unauthenticated", "message": "Please sign in."})
+
+        # Sliding session renewal: auto-extend expiry when > 1 day has elapsed so active devices stay logged in
+        now = datetime.now(timezone.utc)
+        target_exp = session_expiry(settings.session_days)
+        if (target_exp - _ensure_utc(sess.expires_at)).total_seconds() > 86400:
+            sess.expires_at = target_exp
+            sess.created_at = _ensure_utc(sess.created_at)
+            db.commit()
+
         return user, sess
 
     def require_csrf(
@@ -355,6 +365,26 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
             samesite=settings.cookie_samesite,
         )
         return {"ok": True}
+
+    @router.post("/api/auth/logout-all")
+    def logout_all(
+        response: Response,
+        current: tuple[User, UserSession] = Depends(require_csrf),
+        db: Session = Depends(db_dep),
+    ) -> dict[str, Any]:
+        """Revokes ALL sessions and removes ALL push subscriptions for the signed-in user."""
+        user, _sess = current
+        from sqlalchemy import delete as sa_delete
+
+        res_sess = db.execute(sa_delete(UserSession).where(UserSession.user_id == user.id))
+        db.execute(sa_delete(PushSubscription).where(PushSubscription.user_id == user.id))
+        db.commit()
+        clear_session_cookies(
+            response,
+            secure=settings.cookie_secure,
+            samesite=settings.cookie_samesite,
+        )
+        return {"ok": True, "revokedSessions": res_sess.rowcount or 0}
 
     @router.get("/api/auth/me", response_model=UserPublic)
     def me(current: tuple[User, UserSession] = Depends(get_current_session)) -> UserPublic:

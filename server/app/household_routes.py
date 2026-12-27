@@ -27,8 +27,10 @@ from .auth import (
     hash_session_token,
     verify_csrf,
 )
+from .config import ServerSettings
 from .database import get_db_session
 from .models import HouseholdConnection, SharedEntry, User, UserSession
+from .push_routes import send_push_to_user
 from .sync_schemas import (
     HouseholdAcceptRequest,
     HouseholdConnectionPublic,
@@ -57,7 +59,20 @@ def _generate_invite_code() -> str:
     return f"{p1}-{p2}"
 
 
-def build_household_router(session_factory) -> APIRouter:
+def _format_rupees(paise: int) -> str:
+    rupees = paise / 100
+    return f"₹{int(rupees):,}" if paise % 100 == 0 else f"₹{rupees:,.2f}"
+
+
+def _display_name(email: str) -> str:
+    local = email.split("@")[0].replace(".", " ").replace("_", " ").replace("-", " ").strip()
+    return local.title() if local else "Your friend"
+
+
+def build_household_router(
+    session_factory,
+    settings: Optional[ServerSettings] = None,
+) -> APIRouter:
     router = APIRouter()
 
     def db_dep():
@@ -230,6 +245,18 @@ def build_household_router(session_factory) -> APIRouter:
         )
         db.add(conn)
         db.commit()
+        if settings and payload.partnerEmail:
+            target_user = db.execute(select(User).where(User.email == payload.partnerEmail)).scalar_one_or_none()
+            if target_user and target_user.id != user.id:
+                send_push_to_user(
+                    session_factory=session_factory,
+                    settings=settings,
+                    user_id=target_user.id,
+                    title="New KhataFlow invite",
+                    body=f"{_display_name(user.email)} invited you to share split expenses.",
+                    url="./#/people",
+                    tag=f"invite-{conn.id}",
+                )
         return to_public(conn, user.id, db)
 
     @router.post("/api/household/accept", response_model=HouseholdConnectionPublic)
@@ -382,6 +409,7 @@ def build_household_router(session_factory) -> APIRouter:
         server_now = _iso_now()
         applied = 0
         rejected_ids: list[str] = []
+        push_events: list[tuple[str, str, str, str]] = []
 
         for item in payload.entries:
             target_conn = conn_by_id.get(item.connectionId or "") if item.connectionId else default_conn
@@ -394,6 +422,7 @@ def build_household_router(session_factory) -> APIRouter:
                 rejected_ids.append(item.id)
                 continue
 
+            partner_id = target_conn.user_b_id if target_conn.user_a_id == user.id else target_conn.user_a_id
             existing = db.execute(
                 select(SharedEntry).where(SharedEntry.id == item.id)
             ).scalar_one_or_none()
@@ -420,6 +449,22 @@ def build_household_router(session_factory) -> APIRouter:
                     )
                 )
                 applied += 1
+                if not item.deletedAt:
+                    sender_name = _display_name(user.email)
+                    if item.type == "settlement":
+                        push_events.append((
+                            partner_id,
+                            f"{sender_name} recorded a settlement",
+                            f"{_format_rupees(item.amountPaise)} settlement recorded.",
+                            f"split-{item.id}",
+                        ))
+                    else:
+                        push_events.append((
+                            partner_id,
+                            f"{sender_name} added a split with you",
+                            f"{item.merchant or 'Shared expense'} · {_format_rupees(item.amountPaise)}",
+                            f"split-{item.id}",
+                        ))
             else:
                 if existing.connection_id != target_conn.id or existing.created_by_user_id != user.id:
                     rejected_ids.append(item.id)
@@ -450,8 +495,29 @@ def build_household_router(session_factory) -> APIRouter:
                     existing.updated_at = server_now
                     existing.deleted_at = item.deletedAt
                     applied += 1
+                    if not item.deletedAt:
+                        sender_name = _display_name(user.email)
+                        push_events.append((
+                            partner_id,
+                            f"{sender_name} updated a split",
+                            f"{item.merchant or 'Shared expense'} · {_format_rupees(item.amountPaise)}",
+                            f"split-{item.id}",
+                        ))
 
         db.commit()
+
+        # Dispatch real lock-screen Web Push alerts to partner's subscribed devices (best-effort)
+        if settings and push_events:
+            for target_uid, title, body, tag in push_events:
+                send_push_to_user(
+                    session_factory=session_factory,
+                    settings=settings,
+                    user_id=target_uid,
+                    title=title,
+                    body=body,
+                    url="./#/history",
+                    tag=tag,
+                )
 
         conn_ids = list(conn_by_id.keys())
         query = select(SharedEntry).where(SharedEntry.connection_id.in_(conn_ids))

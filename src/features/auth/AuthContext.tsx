@@ -1,8 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { deleteAllData } from '../../data';
+import { unsubscribeFromWebPush } from '../reminders/pushClient';
 import {
   authLogin,
   authLogout,
+  authLogoutAll,
   authRegister,
   fetchCurrentUser,
   loadSyncConfig,
@@ -49,6 +51,7 @@ interface AuthContextValue {
   signIn: (serverUrl: string, email: string, password: string) => Promise<void>;
   signUp: (serverUrl: string, email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
+  signOutAll: () => Promise<void>;
   continueOffline: () => void;
   openLoginPage: () => void;
 }
@@ -141,7 +144,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     try {
+      await unsubscribeFromWebPush(serverUrl, user?.csrfToken);
       await authLogout(serverUrl, user?.csrfToken);
+    } catch {
+      // Clear local session state regardless of network status
+    }
+    const prevPref = loadAuthPref();
+    saveAuthPref({ localOnly: false, lastUserId: prevPref.lastUserId });
+    setUser(null);
+    setStatus('unauthenticated');
+  }, [serverUrl, user?.csrfToken]);
+
+  const signOutAll = useCallback(async () => {
+    try {
+      await unsubscribeFromWebPush(serverUrl, user?.csrfToken);
+      await authLogoutAll(serverUrl, user?.csrfToken);
     } catch {
       // Clear local session state regardless of network status
     }
@@ -166,7 +183,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ status, user, serverUrl, signIn, signUp, signOut, continueOffline, openLoginPage }}
+      value={{ status, user, serverUrl, signIn, signUp, signOut, signOutAll, continueOffline, openLoginPage }}
     >
       {children}
     </AuthContext.Provider>

@@ -24,19 +24,19 @@ let memorySessionToken: string | null = null;
 
 export function saveSessionToken(token: string | null | undefined): void {
   memorySessionToken = token && token.trim() ? token.trim() : null;
-  if (typeof window !== 'undefined' && window.sessionStorage) {
+  if (typeof window !== 'undefined' && window.localStorage) {
     if (memorySessionToken) {
-      window.sessionStorage.setItem(SESSION_TOKEN_KEY, memorySessionToken);
+      window.localStorage.setItem(SESSION_TOKEN_KEY, memorySessionToken);
     } else {
-      window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
+      window.localStorage.removeItem(SESSION_TOKEN_KEY);
     }
   }
 }
 
 export function getSessionToken(): string | null {
   if (memorySessionToken) return memorySessionToken;
-  if (typeof window !== 'undefined' && window.sessionStorage) {
-    const raw = window.sessionStorage.getItem(SESSION_TOKEN_KEY);
+  if (typeof window !== 'undefined' && window.localStorage) {
+    const raw = window.localStorage.getItem(SESSION_TOKEN_KEY);
     if (raw && raw.trim()) {
       memorySessionToken = raw.trim();
       return memorySessionToken;
@@ -226,6 +226,25 @@ export async function authLogout(serverUrl: string, csrfToken?: string): Promise
       credentials: 'include',
     });
     if (!res.ok && res.status !== 401) throw new Error(await parseError(res));
+  } finally {
+    saveSessionToken(null);
+  }
+}
+
+export async function authLogoutAll(serverUrl: string, csrfToken?: string): Promise<number> {
+  const token = csrfToken || readCsrfCookie() || '';
+  try {
+    const res = await fetch(`${baseUrl(serverUrl)}/api/auth/logout-all`, {
+      method: 'POST',
+      headers: buildAuthHeaders({ 'X-CSRF-Token': token }),
+      credentials: 'include',
+    });
+    if (!res.ok && res.status !== 401) throw new Error(await parseError(res));
+    if (res.ok) {
+      const data = (await res.json()) as { revokedSessions?: number };
+      return data.revokedSessions ?? 0;
+    }
+    return 0;
   } finally {
     saveSessionToken(null);
   }

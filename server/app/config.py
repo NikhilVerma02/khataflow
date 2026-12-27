@@ -35,6 +35,9 @@ class ServerSettings:
     cookie_samesite: str = "lax"
     admin_username: str = ""
     admin_password: str = ""
+    vapid_public_key: str = ""
+    vapid_private_key: str = ""
+    vapid_subject: str = "mailto:admin@khataflow.local"
 
 
 def load_settings() -> ServerSettings:
@@ -58,8 +61,11 @@ def load_settings() -> ServerSettings:
         max_retries=max(0, min(2, int(os.getenv("MAX_RETRIES", "1")))),
         database_url=os.getenv("DATABASE_URL", "sqlite:///./khataflow_dev.db").strip(),
         cookie_secure=_parse_bool(os.getenv("COOKIE_SECURE", "true"), default=True),
-        session_days=max(1, min(90, int(os.getenv("SESSION_DAYS", "30")))),
+        session_days=max(1, min(365, int(os.getenv("SESSION_DAYS", "90")))),
         cookie_samesite=cookie_samesite,
         admin_username=os.getenv("ADMIN_USERNAME", "").strip().lower(),
         admin_password=os.getenv("ADMIN_PASSWORD", "").strip(),
+        vapid_public_key=os.getenv("VAPID_PUBLIC_KEY", "").strip(),
+        vapid_private_key=os.getenv("VAPID_PRIVATE_KEY", "").strip(),
+        vapid_subject=os.getenv("VAPID_SUBJECT", "mailto:admin@khataflow.local").strip(),
     )

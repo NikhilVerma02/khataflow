@@ -22,6 +22,7 @@ from .household_routes import build_household_router
 from .import_routes import build_import_router
 from .llm import GeminiLLMClient, LLMProvider, LLMServiceError
 from .models import UserSession
+from .push_routes import build_push_router
 from .schemas import (
     AskDataQuery,
     AskDataRequest,
@@ -161,7 +162,10 @@ def create_app(
     app.include_router(build_import_router())
 
     # Phase 8 1-to-1 Splitwise-style shared flatmate ledger routes
-    app.include_router(build_household_router(session_factory))
+    app.include_router(build_household_router(session_factory, cfg))
+
+    # Closed-app W3C Web Push (VAPID) notification routes
+    app.include_router(build_push_router(cfg, session_factory))
 
     # Admin Console full permanent CRUD routes
     app.include_router(build_admin_router(cfg, session_factory))

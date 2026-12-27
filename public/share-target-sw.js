@@ -1,7 +1,7 @@
-/* Android Chrome PWA Share Target handler for payment screenshots.
- * Intercepts POST multipart/form-data to /share-target, caches the shared image
- * locally in Cache Storage, and redirects to /#/add?shared=screenshot.
- * Zero data leaves the device during handoff.
+/* Android Chrome PWA Share Target + W3C Web Push (VAPID) notification handler.
+ * - Share Target intercepts POST /share-target screenshots locally.
+ * - Web Push receives encrypted RFC 8291 split/invite notifications even when
+ *   KhataFlow is completely closed, and opens the target screen when tapped.
  */
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
@@ -27,4 +27,69 @@ self.addEventListener('fetch', (event) => {
       })(),
     );
   }
+});
+
+self.addEventListener('push', (event) => {
+  let payload = {
+    title: 'KhataFlow',
+    body: 'You have a new shared split update.',
+    url: './#/history',
+    tag: 'khataflow-split',
+  };
+
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      payload = {
+        title: typeof parsed.title === 'string' ? parsed.title : payload.title,
+        body: typeof parsed.body === 'string' ? parsed.body : payload.body,
+        url: typeof parsed.url === 'string' ? parsed.url : payload.url,
+        tag: typeof parsed.tag === 'string' ? parsed.tag : payload.tag,
+      };
+    } catch {
+      const text = event.data.text();
+      if (text) payload.body = text;
+    }
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      tag: payload.tag,
+      icon: './pwa-192x192.png',
+      badge: './pwa-192x192.png',
+      data: { url: payload.url },
+    }),
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl =
+    (event.notification.data && event.notification.data.url) || './#/history';
+
+  event.waitUntil(
+    (async () => {
+      const allClients = await self.clients.matchAll({
+        type: 'window',
+        includeUncontrolled: true,
+      });
+      for (const client of allClients) {
+        if ('focus' in client) {
+          await client.focus();
+          if ('navigate' in client) {
+            try {
+              await client.navigate(targetUrl);
+            } catch {
+              // ignore cross-origin navigate restrictions
+            }
+          }
+          return;
+        }
+      }
+      if (self.clients.openWindow) {
+        await self.clients.openWindow(targetUrl);
+      }
+    })(),
+  );
 });
