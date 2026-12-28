@@ -169,7 +169,7 @@ export async function showBrowserNotification(
           body,
           tag,
           icon: './pwa-192x192.png',
-          badge: './pwa-192x192.png',
+          badge: './badge-96x96.png',
         });
         return true;
       }

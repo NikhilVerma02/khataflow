@@ -57,7 +57,7 @@ self.addEventListener('push', (event) => {
       body: payload.body,
       tag: payload.tag,
       icon: './pwa-192x192.png',
-      badge: './pwa-192x192.png',
+      badge: './badge-96x96.png',
       data: { url: payload.url },
     }),
   );
