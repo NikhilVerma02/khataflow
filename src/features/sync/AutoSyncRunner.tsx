@@ -2,7 +2,12 @@ import { useEffect } from 'react';
 import { useToast } from '../../components/Toast';
 import { onLocalDataChanged } from '../../data';
 import { useAuth } from '../auth/AuthContext';
-import { onNewReminder } from '../reminders/remindersStore';
+import { subscribeToWebPush } from '../reminders/pushClient';
+import {
+  getNotificationPermission,
+  loadReminderPrefs,
+  onNewReminder,
+} from '../reminders/remindersStore';
 import { loadSyncConfig, runIncrementalSync } from './syncClient';
 
 /**
@@ -31,6 +36,15 @@ export function AutoSyncRunner() {
       }
     });
   }, [showToast]);
+
+  useEffect(() => {
+    if (status !== 'authenticated' || !user) return;
+    if (getNotificationPermission() !== 'granted') return;
+    if (!loadReminderPrefs().browserNotificationsEnabled) return;
+    void subscribeToWebPush(serverUrl, user.csrfToken).catch(() => {
+      // Best-effort silent re-subscription when reopening or signing in
+    });
+  }, [status, user, serverUrl]);
 
   useEffect(() => {
     if (status !== 'authenticated' || !user) return;

@@ -7,8 +7,12 @@ import {
   authLogoutAll,
   authRegister,
   fetchCurrentUser,
+  getCachedUser,
+  getSessionToken,
   loadSyncConfig,
   runIncrementalSync,
+  saveCachedUser,
+  saveSessionToken,
   saveSyncConfig,
   type SyncUser,
 } from '../sync/syncClient';
@@ -48,6 +52,8 @@ interface AuthContextValue {
   status: AuthStatus;
   user: SyncUser | null;
   serverUrl: string;
+  bootError: string | null;
+  retrySessionCheck: () => void;
   signIn: (serverUrl: string, email: string, password: string) => Promise<void>;
   signUp: (serverUrl: string, email: string, password: string, username?: string) => Promise<void>;
   signOut: () => Promise<void>;
@@ -62,37 +68,78 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>('loading');
   const [user, setUser] = useState<SyncUser | null>(null);
   const [serverUrl, setServerUrl] = useState(() => loadSyncConfig().serverUrl);
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [checkSeq, setCheckSeq] = useState(0);
+
+  const retrySessionCheck = useCallback(() => {
+    setBootError(null);
+    setStatus('loading');
+    setCheckSeq((n) => n + 1);
+  }, []);
 
   useEffect(() => {
     let active = true;
     const pref = loadAuthPref();
     const cfg = loadSyncConfig();
     setServerUrl(cfg.serverUrl);
+    setBootError(null);
 
     if (pref.localOnly) {
       setStatus('local');
       return;
     }
 
-    fetchCurrentUser(cfg.serverUrl)
-      .then((current) => {
-        if (!active) return;
-        if (current) {
-          setUser(current);
-          setStatus('authenticated');
-        } else {
+    const cachedUser = getCachedUser();
+    const savedToken = getSessionToken();
+    const hasSavedSession = Boolean(cachedUser && savedToken);
+
+    // Open the dashboard immediately using the saved session (no waiting for Render wake-up)
+    if (hasSavedSession && cachedUser) {
+      setUser(cachedUser);
+      setStatus('authenticated');
+    }
+
+    const verifySession = () => {
+      fetchCurrentUser(cfg.serverUrl)
+        .then((current) => {
+          if (!active) return;
+          if (current) {
+            setUser(current);
+            setBootError(null);
+            setStatus('authenticated');
+          } else {
+            // Explicit HTTP 401 — session genuinely expired or revoked
+            setUser(null);
+            setBootError(null);
+            setStatus('unauthenticated');
+          }
+        })
+        .catch(() => {
+          if (!active) return;
+          // Timeout, offline, or Render cold-start 502/503 must NEVER log out a signed-in user
+          if (hasSavedSession) {
+            return;
+          }
+          if (savedToken) {
+            setBootError('The server is still waking up. Tap Retry to finish loading your session.');
+            return;
+          }
           setStatus('unauthenticated');
-        }
-      })
-      .catch(() => {
-        // Backend offline or unreachable -> show Login page (where user can also click Continue offline)
-        if (active) setStatus('unauthenticated');
-      });
+        });
+    };
+
+    verifySession();
+
+    const onOnline = () => {
+      if (hasSavedSession) verifySession();
+    };
+    window.addEventListener('online', onOnline);
 
     return () => {
       active = false;
+      window.removeEventListener('online', onOnline);
     };
-  }, []);
+  }, [checkSeq]);
 
   const finalizeSignIn = useCallback(async (url: string, signedInUser: SyncUser) => {
     const cleanUrl = url.trim().replace(/\/+$/, '');
@@ -112,6 +159,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     saveAuthPref({ localOnly: false, lastUserId: signedInUser.id });
+    saveCachedUser(signedInUser);
+    setBootError(null);
     setServerUrl(cleanUrl);
     setUser(signedInUser);
 
@@ -148,10 +197,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await authLogout(serverUrl, user?.csrfToken);
     } catch {
       // Clear local session state regardless of network status
+    } finally {
+      saveSessionToken(null);
     }
     const prevPref = loadAuthPref();
     saveAuthPref({ localOnly: false, lastUserId: prevPref.lastUserId });
     setUser(null);
+    setBootError(null);
     setStatus('unauthenticated');
   }, [serverUrl, user?.csrfToken]);
 
@@ -161,10 +213,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await authLogoutAll(serverUrl, user?.csrfToken);
     } catch {
       // Clear local session state regardless of network status
+    } finally {
+      saveSessionToken(null);
     }
     const prevPref = loadAuthPref();
     saveAuthPref({ localOnly: false, lastUserId: prevPref.lastUserId });
     setUser(null);
+    setBootError(null);
     setStatus('unauthenticated');
   }, [serverUrl, user?.csrfToken]);
 
@@ -172,18 +227,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const prevPref = loadAuthPref();
     saveAuthPref({ localOnly: true, lastUserId: prevPref.lastUserId });
     setUser(null);
+    setBootError(null);
     setStatus('local');
   }, []);
 
   const openLoginPage = useCallback(() => {
     const prevPref = loadAuthPref();
     saveAuthPref({ localOnly: false, lastUserId: prevPref.lastUserId });
+    setBootError(null);
     setStatus('unauthenticated');
   }, []);
 
   return (
     <AuthContext.Provider
-      value={{ status, user, serverUrl, signIn, signUp, signOut, signOutAll, continueOffline, openLoginPage }}
+      value={{
+        status,
+        user,
+        serverUrl,
+        bootError,
+        retrySessionCheck,
+        signIn,
+        signUp,
+        signOut,
+        signOutAll,
+        continueOffline,
+        openLoginPage,
+      }}
     >
       {children}
     </AuthContext.Provider>

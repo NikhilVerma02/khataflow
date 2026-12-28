@@ -16,11 +16,55 @@ import { addReminder } from '../reminders/remindersStore';
 
 const SYNC_STORAGE_KEY = 'khataflow.sync.config.v1';
 const SESSION_TOKEN_KEY = 'khataflow.session.token.v1';
+const CACHED_USER_KEY = 'khataflow.auth.user.v1';
 const DEFAULT_SERVER_URL = (
   (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() || 'http://localhost:8000'
 ).replace(/\/+$/, '');
 
 let memorySessionToken: string | null = null;
+
+export function saveCachedUser(user: SyncUser | null): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  if (!user) {
+    window.localStorage.removeItem(CACHED_USER_KEY);
+    return;
+  }
+  const safeProfile: SyncUser = {
+    id: user.id,
+    email: user.email,
+    username: user.username ?? null,
+    csrfToken: user.csrfToken,
+    isAdmin: Boolean(user.isAdmin),
+  };
+  window.localStorage.setItem(CACHED_USER_KEY, JSON.stringify(safeProfile));
+}
+
+export function getCachedUser(): SyncUser | null {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  try {
+    const raw = window.localStorage.getItem(CACHED_USER_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SyncUser>;
+    if (
+      typeof parsed.id !== 'string' ||
+      !parsed.id ||
+      typeof parsed.email !== 'string' ||
+      !parsed.email ||
+      typeof parsed.csrfToken !== 'string'
+    ) {
+      return null;
+    }
+    return {
+      id: parsed.id,
+      email: parsed.email,
+      username: typeof parsed.username === 'string' ? parsed.username : null,
+      csrfToken: parsed.csrfToken,
+      isAdmin: Boolean(parsed.isAdmin),
+    };
+  } catch {
+    return null;
+  }
+}
 
 export function saveSessionToken(token: string | null | undefined): void {
   memorySessionToken = token && token.trim() ? token.trim() : null;
@@ -29,6 +73,7 @@ export function saveSessionToken(token: string | null | undefined): void {
       window.localStorage.setItem(SESSION_TOKEN_KEY, memorySessionToken);
     } else {
       window.localStorage.removeItem(SESSION_TOKEN_KEY);
+      window.localStorage.removeItem(CACHED_USER_KEY);
     }
   }
 }
@@ -165,9 +210,12 @@ async function parseError(res: Response): Promise<string> {
   return `Request failed (HTTP ${res.status}).`;
 }
 
-export async function fetchCurrentUser(serverUrl: string): Promise<SyncUser | null> {
+export async function fetchCurrentUser(
+  serverUrl: string,
+  timeoutMs = 60_000,
+): Promise<SyncUser | null> {
   const controller = new AbortController();
-  const timer = globalThis.setTimeout(() => controller.abort(), 14_000);
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(`${baseUrl(serverUrl)}/api/auth/me`, {
       credentials: 'include',
@@ -179,7 +227,9 @@ export async function fetchCurrentUser(serverUrl: string): Promise<SyncUser | nu
       return null;
     }
     if (!res.ok) throw new Error(await parseError(res));
-    return (await res.json()) as SyncUser;
+    const user = (await res.json()) as SyncUser;
+    saveCachedUser(user);
+    return user;
   } finally {
     globalThis.clearTimeout(timer);
   }
@@ -204,6 +254,7 @@ export async function authRegister(
   if (!res.ok) throw new Error(await parseError(res));
   const data = (await res.json()) as SyncUser;
   if (data.sessionToken) saveSessionToken(data.sessionToken);
+  saveCachedUser(data);
   return data;
 }
 
@@ -221,6 +272,7 @@ export async function authLogin(
   if (!res.ok) throw new Error(await parseError(res));
   const data = (await res.json()) as SyncUser;
   if (data.sessionToken) saveSessionToken(data.sessionToken);
+  saveCachedUser(data);
   return data;
 }
 

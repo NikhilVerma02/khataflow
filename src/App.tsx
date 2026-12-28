@@ -16,7 +16,7 @@ import { SettingsPage } from './features/settings/SettingsPage';
 import { SummaryPage } from './features/summary/SummaryPage';
 
 function AppRoutes() {
-  const { status, openLoginPage, continueOffline } = useAuth();
+  const { status, bootError, retrySessionCheck, openLoginPage, continueOffline } = useAuth();
   const [slowBoot, setSlowBoot] = useState(false);
 
   useEffect(() => {
@@ -35,19 +35,35 @@ function AppRoutes() {
           <Wallet className="h-6 w-6" />
         </div>
         <div className="space-y-1">
-          <p className="text-sm font-semibold text-ink">Loading KhataFlow…</p>
-          {slowBoot && (
+          <p className="text-sm font-semibold text-ink">
+            {bootError ? 'Still connecting to server' : 'Loading KhataFlow…'}
+          </p>
+          {(slowBoot || bootError) && (
             <p className="text-xs text-ink-muted max-w-xs">
-              Waking up the free Render server (~30s when idle). You can wait or jump right in:
+              {bootError ??
+                'Waking up the free Render server (~30s when idle). You can wait or jump right in:'}
             </p>
           )}
         </div>
-        {slowBoot && (
+        {(slowBoot || bootError) && (
           <div className="flex flex-wrap items-center justify-center gap-2">
+            {bootError && (
+              <button
+                type="button"
+                onClick={retrySessionCheck}
+                className="rounded-xl bg-accent text-accent-contrast px-4 min-h-[40px] text-xs font-semibold cursor-pointer"
+              >
+                Retry
+              </button>
+            )}
             <button
               type="button"
               onClick={openLoginPage}
-              className="rounded-xl bg-accent text-accent-contrast px-4 min-h-[40px] text-xs font-semibold cursor-pointer"
+              className={`rounded-xl px-4 min-h-[40px] text-xs font-semibold cursor-pointer ${
+                bootError
+                  ? 'border border-line bg-surface text-ink'
+                  : 'bg-accent text-accent-contrast'
+              }`}
             >
               Sign in now
             </button>
