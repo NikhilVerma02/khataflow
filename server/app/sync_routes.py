@@ -40,6 +40,7 @@ from .models import (
     SyncedCategory,
     SyncedPaymentApp,
     SyncedPaymentSource,
+    SyncedPerson,
     SyncedRecurringExpense,
     SyncedSavingsGoal,
     SyncedTransaction,
@@ -56,6 +57,7 @@ from .sync_schemas import (
     SyncCategory,
     SyncPaymentApp,
     SyncPaymentSource,
+    SyncPerson,
     SyncRecurringExpense,
     SyncRequest,
     SyncResponse,
@@ -189,6 +191,9 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
         goals = db.execute(
             select(SyncedSavingsGoal).where(filter_clause(SyncedSavingsGoal))
         ).scalars().all()
+        people = db.execute(
+            select(SyncedPerson).where(filter_clause(SyncedPerson))
+        ).scalars().all()
 
         return SyncBundle(
             paymentSources=[
@@ -243,6 +248,7 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
                     sharedPaise=t.shared_paise,
                     statementOverride=t.statement_override,
                     refundOf=t.refund_of,
+                    splitWithId=t.split_with_id,
                     note=t.note,
                     createdAt=t.created_at,
                     updatedAt=t.updated_at,
@@ -309,6 +315,21 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
                     deletedAt=g.deleted_at,
                 )
                 for g in goals
+            ],
+            people=[
+                SyncPerson(
+                    id=p.id,
+                    name=p.name,
+                    email=p.email,
+                    linkedUserId=p.linked_user_id,
+                    connectionId=p.connection_id,
+                    note=p.note,
+                    archived=p.archived,
+                    createdAt=p.created_at,
+                    updatedAt=p.updated_at,
+                    deletedAt=p.deleted_at,
+                )
+                for p in people
             ],
         )
 
@@ -432,6 +453,7 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
             SyncedCategory,
             SyncedRecurringExpense,
             SyncedSavingsGoal,
+            SyncedPerson,
             SyncedUserSettings,
         ):
             rows = db.execute(select(model).where(model.user_id == user.id)).scalars().all()
@@ -583,6 +605,7 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
                         shared_paise=item.sharedPaise,
                         statement_override=item.statementOverride,
                         refund_of=item.refundOf,
+                        split_with_id=item.splitWithId,
                         note=item.note,
                         created_at=item.createdAt,
                         updated_at=item.updatedAt,
@@ -603,6 +626,7 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
                 existing.shared_paise = item.sharedPaise
                 existing.statement_override = item.statementOverride
                 existing.refund_of = item.refundOf
+                existing.split_with_id = item.splitWithId
                 existing.note = item.note
                 existing.updated_at = item.updatedAt
                 existing.deleted_at = item.deletedAt
@@ -724,6 +748,40 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
                 existing_g.archived = item.archived
                 existing_g.updated_at = item.updatedAt
                 existing_g.deleted_at = item.deletedAt
+                applied += 1
+
+        for item in payload.changes.people:
+            existing_p = db.execute(
+                select(SyncedPerson).where(
+                    and_(SyncedPerson.user_id == user.id, SyncedPerson.id == item.id)
+                )
+            ).scalar_one_or_none()
+            if existing_p is None:
+                db.add(
+                    SyncedPerson(
+                        id=item.id,
+                        user_id=user.id,
+                        name=item.name,
+                        email=item.email,
+                        linked_user_id=item.linkedUserId,
+                        connection_id=item.connectionId,
+                        note=item.note,
+                        archived=item.archived,
+                        created_at=item.createdAt,
+                        updated_at=item.updatedAt,
+                        deleted_at=item.deletedAt,
+                    )
+                )
+                applied += 1
+            elif item.updatedAt > existing_p.updated_at:
+                existing_p.name = item.name
+                existing_p.email = item.email
+                existing_p.linked_user_id = item.linkedUserId
+                existing_p.connection_id = item.connectionId
+                existing_p.note = item.note
+                existing_p.archived = item.archived
+                existing_p.updated_at = item.updatedAt
+                existing_p.deleted_at = item.deletedAt
                 applied += 1
 
         if payload.changes.settings:

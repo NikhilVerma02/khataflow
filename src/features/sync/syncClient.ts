@@ -138,6 +138,7 @@ interface SyncBundle {
   cardStatementMeta: CardStatementMeta[];
   recurringExpenses: RecurringExpense[];
   savingsGoals: SavingsGoal[];
+  people?: Person[];
   settings: {
     monthlyBudgetPaise: number | null;
     flatmateName: string;
@@ -145,6 +146,33 @@ interface SyncBundle {
     lastBackupAt?: string | null;
     updatedAt: string;
   } | null;
+}
+
+export interface LiveSyncStatus {
+  state: 'idle' | 'syncing' | 'error';
+  lastError: string | null;
+  lastSuccessAt: string | null;
+}
+
+let liveSyncStatus: LiveSyncStatus = { state: 'idle', lastError: null, lastSuccessAt: null };
+const syncStatusListeners = new Set<(s: LiveSyncStatus) => void>();
+
+function setLiveSyncStatus(next: LiveSyncStatus): void {
+  liveSyncStatus = next;
+  for (const fn of syncStatusListeners) {
+    fn(liveSyncStatus);
+  }
+}
+
+export function getLiveSyncStatus(): LiveSyncStatus {
+  return liveSyncStatus;
+}
+
+export function onSyncStatusChange(listener: (s: LiveSyncStatus) => void): () => void {
+  syncStatusListeners.add(listener);
+  return () => {
+    syncStatusListeners.delete(listener);
+  };
 }
 
 export function displayNameFromEmail(email: string | null | undefined): string {
@@ -505,7 +533,7 @@ let pendingResync = false;
  */
 export async function runIncrementalSync(
   serverUrl: string,
-  since: string | null,
+  _since: string | null,
   csrfToken?: string,
   currentUser?: SyncUser,
 ): Promise<{
@@ -522,6 +550,11 @@ export async function runIncrementalSync(
 
   const task = (async () => {
     await ensureSeeded(db);
+    setLiveSyncStatus({
+      state: 'syncing',
+      lastError: liveSyncStatus.lastError,
+      lastSuccessAt: liveSyncStatus.lastSuccessAt,
+    });
 
     const [
       paymentSources,
@@ -531,6 +564,7 @@ export async function runIncrementalSync(
       cardStatementMeta,
       recurringExpenses,
       savingsGoals,
+      people,
       settings,
     ] = await Promise.all([
       db.paymentSources.toArray(),
@@ -540,30 +574,33 @@ export async function runIncrementalSync(
       db.cardStatementMeta.toArray(),
       db.recurringExpenses.toArray(),
       db.savingsGoals.toArray(),
+      db.people.toArray(),
       db.settings.get(SETTINGS_ID),
     ]);
 
-    const filterSince = <T extends { updatedAt: string }>(items: T[]): T[] =>
-      since ? items.filter((item) => item.updatedAt > since) : items;
+    // Never upload partner-owned shared entries into personal /api/sync (they sync cleanly via
+    // /api/household/sync with exact partner identity). Send full personal state with since=null
+    // so device clock differences between phone and laptop never drop or hide transactions.
+    const ownTransactions = transactions.filter((tx) => !tx.sharedFromPartner);
 
     const outgoing: SyncBundle = {
-      paymentSources: filterSince(paymentSources),
-      paymentApps: filterSince(paymentApps),
-      categories: filterSince(categories),
-      transactions: filterSince(transactions),
-      cardStatementMeta: filterSince(cardStatementMeta),
-      recurringExpenses: filterSince(recurringExpenses),
-      savingsGoals: filterSince(savingsGoals),
-      settings:
-        settings && (!since || settings.updatedAt > since)
-          ? {
-              monthlyBudgetPaise: settings.monthlyBudgetPaise,
-              flatmateName: settings.flatmateName,
-              theme: settings.theme,
-              lastBackupAt: settings.lastBackupAt ?? null,
-              updatedAt: settings.updatedAt,
-            }
-          : null,
+      paymentSources,
+      paymentApps,
+      categories,
+      transactions: ownTransactions,
+      cardStatementMeta,
+      recurringExpenses,
+      savingsGoals,
+      people,
+      settings: settings
+        ? {
+            monthlyBudgetPaise: settings.monthlyBudgetPaise,
+            flatmateName: settings.flatmateName,
+            theme: settings.theme,
+            lastBackupAt: settings.lastBackupAt ?? null,
+            updatedAt: settings.updatedAt,
+          }
+        : null,
     };
 
     const token = csrfToken || readCsrfCookie() || '';
@@ -574,7 +611,7 @@ export async function runIncrementalSync(
         'X-CSRF-Token': token,
       }),
       credentials: 'include',
-      body: JSON.stringify({ since, changes: outgoing }),
+      body: JSON.stringify({ since: null, changes: outgoing }),
     });
     if (!res.ok) throw new Error(await parseError(res));
 
@@ -595,6 +632,7 @@ export async function runIncrementalSync(
         db.cardStatementMeta,
         db.recurringExpenses,
         db.savingsGoals,
+        db.people,
         db.settings,
       ],
       async () => {
@@ -619,9 +657,20 @@ export async function runIncrementalSync(
             pulled += 1;
           }
         }
+        for (const item of body.changes.people ?? []) {
+          const local = await db.people.get(item.id);
+          if (!local || item.updatedAt > local.updatedAt) {
+            await db.people.put(item);
+            pulled += 1;
+          }
+        }
         for (const item of body.changes.transactions) {
           const local = await db.transactions.get(item.id);
-          if (!local || item.updatedAt > local.updatedAt) {
+          // Never overwrite partner-owned shared entries from personal /api/sync
+          if (local?.sharedFromPartner) continue;
+          const missingSplitWith =
+            Boolean(local && !local.splitWithId && item.splitWithId && local.updatedAt === item.updatedAt);
+          if (!local || item.updatedAt > local.updatedAt || missingSplitWith) {
             await db.transactions.put(item);
             pulled += 1;
           }
@@ -766,11 +815,16 @@ export async function runIncrementalSync(
               for (const entry of sBody.entries) {
                 if (entry.isMine) continue; // I already own my copy locally
                 const local = await db.transactions.get(entry.id);
-                if (!local || entry.updatedAt > local.updatedAt) {
+                const partnerPerson = partnerPersonMap.get(entry.partnerUserId);
+                const isNewOrUpdated = !local || entry.updatedAt > local.updatedAt;
+                // Self-heal legacy rows that lost sharedFromPartner or splitWithId in older syncs
+                const needsRepair = Boolean(
+                  local && (!local.sharedFromPartner || local.splitWithId !== partnerPerson?.id),
+                );
+                if (isNewOrUpdated || needsRepair) {
                   const matchedCatId = entry.categoryName
                     ? catIdByLowerName.get(entry.categoryName.toLowerCase())
                     : undefined;
-                  const partnerPerson = partnerPersonMap.get(entry.partnerUserId);
                   const txRecord: Transaction = {
                     id: entry.id,
                     type: entry.type,
@@ -794,7 +848,7 @@ export async function runIncrementalSync(
                   await db.transactions.put(txRecord);
                   sharedPulled += 1;
 
-                  if (!entry.deletedAt) {
+                  if (!entry.deletedAt && isNewOrUpdated) {
                     const partnerName =
                       partnerPerson?.name ??
                       entry.partnerUsername?.trim() ??
@@ -850,6 +904,11 @@ export async function runIncrementalSync(
       lastSyncedAt: body.serverTime,
       lastSharedSyncedAt: nextSharedSyncedAt,
     });
+    setLiveSyncStatus({
+      state: 'idle',
+      lastError: null,
+      lastSuccessAt: body.serverTime,
+    });
     return {
       serverTime: body.serverTime,
       pushed: body.appliedCount,
@@ -862,6 +921,13 @@ export async function runIncrementalSync(
   inFlightSync = task;
   try {
     return await task;
+  } catch (err) {
+    setLiveSyncStatus({
+      state: 'error',
+      lastError: err instanceof Error ? err.message : 'Sync failed.',
+      lastSuccessAt: liveSyncStatus.lastSuccessAt,
+    });
+    throw err;
   } finally {
     inFlightSync = null;
     if (pendingResync) {

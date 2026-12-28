@@ -170,6 +170,60 @@ class TestMultiUserSync(unittest.TestCase):
         self.assertEqual(alice.get("/api/auth/me").status_code, 401)
         self.assertEqual(bob.get("/api/sync/export").json()["data"]["transactions"][0]["merchant"], "Bob Store")
 
+    def test_people_and_split_with_id_sync_across_same_user_devices(self) -> None:
+        phone = TestClient(self.app)
+        laptop = TestClient(self.app)
+
+        rp = phone.post("/api/auth/register", json={"email": "nikhil@example.com", "password": "strong-password-1"})
+        self.assertEqual(rp.status_code, 201)
+        rl = laptop.post("/api/auth/login", json={"email": "nikhil@example.com", "password": "strong-password-1"})
+        self.assertEqual(rl.status_code, 200)
+
+        phone_csrf = {"X-CSRF-Token": rp.json()["csrfToken"]}
+        laptop_csrf = {"X-CSRF-Token": rl.json()["csrfToken"]}
+
+        person = {
+            "id": "person-testuser1",
+            "name": "Testuser1",
+            "email": "testuser1@example.com",
+            "note": "",
+            "archived": False,
+            "createdAt": "2026-12-28T10:00:00Z",
+            "updatedAt": "2026-12-28T10:00:00Z",
+        }
+        tx = {
+            "id": "tx-phone-1",
+            "type": "expense",
+            "date": "2026-12-28",
+            "amountPaise": 100000,
+            "merchant": "Dinner",
+            "paidBy": "me",
+            "splitMode": "half",
+            "sharedPaise": 100000,
+            "splitWithId": "person-testuser1",
+            "note": "Split on phone",
+            "createdAt": "2026-12-28T10:00:00Z",
+            "updatedAt": "2026-12-28T10:00:00Z",
+        }
+        push_res = phone.post(
+            "/api/sync",
+            json={"since": None, "changes": {"people": [person], "transactions": [tx]}},
+            headers=phone_csrf,
+        )
+        self.assertEqual(push_res.status_code, 200)
+        self.assertEqual(push_res.json()["appliedCount"], 2)
+
+        # Laptop pulls with since=None and receives exact person and splitWithId
+        pull_res = laptop.post("/api/sync", json={"since": None, "changes": {}}, headers=laptop_csrf)
+        self.assertEqual(pull_res.status_code, 200)
+        pulled_people = pull_res.json()["changes"]["people"]
+        pulled_txs = pull_res.json()["changes"]["transactions"]
+        self.assertEqual(len(pulled_people), 1)
+        self.assertEqual(pulled_people[0]["name"], "Testuser1")
+        self.assertEqual(len(pulled_txs), 1)
+        self.assertEqual(pulled_txs[0]["splitWithId"], "person-testuser1")
+        self.assertEqual(pulled_txs[0]["amountPaise"], 100000)
+
 
 if __name__ == "__main__":
     unittest.main()

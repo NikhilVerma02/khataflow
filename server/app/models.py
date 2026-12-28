@@ -121,6 +121,7 @@ class SyncedTransaction(Base):
     shared_paise: Mapped[int] = mapped_column(Integer, nullable=False)
     statement_override: Mapped[Optional[str]] = mapped_column(String(7), nullable=True)
     refund_of: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    split_with_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     note: Mapped[str] = mapped_column(Text, default="", nullable=False)
     created_at: Mapped[str] = mapped_column(String(40), nullable=False)
     updated_at: Mapped[str] = mapped_column(String(40), index=True, nullable=False)
@@ -194,6 +195,25 @@ class SyncedSavingsGoal(Base):
     target_paise: Mapped[int] = mapped_column(Integer, nullable=False)
     saved_paise: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     target_date: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
+    note: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    archived: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[str] = mapped_column(String(40), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(40), index=True, nullable=False)
+    deleted_at: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
+
+
+class SyncedPerson(Base):
+    __tablename__ = "people"
+    __table_args__ = (UniqueConstraint("user_id", "id", name="uq_people_user_id"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    linked_user_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    connection_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     note: Mapped[str] = mapped_column(Text, default="", nullable=False)
     archived: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[str] = mapped_column(String(40), nullable=False)

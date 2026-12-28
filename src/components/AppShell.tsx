@@ -19,6 +19,7 @@ import { useAuth } from '../features/auth/AuthContext';
 import { FinanceChatbot } from '../features/rag/FinanceChatbot';
 import { RemindersBell } from '../features/reminders/RemindersBell';
 import { AutoSyncRunner } from '../features/sync/AutoSyncRunner';
+import { getLiveSyncStatus, onSyncStatusChange } from '../features/sync/syncClient';
 import { useTheme } from './ThemeProvider';
 
 const navItems = [
@@ -44,13 +45,16 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [online, setOnline] = useState(
     () => (typeof navigator === 'undefined' ? true : navigator.onLine),
   );
+  const [syncStatus, setSyncStatus] = useState(() => getLiveSyncStatus());
 
   useEffect(() => {
     const onOnline = () => setOnline(true);
     const onOffline = () => setOnline(false);
+    const unsubSync = onSyncStatusChange(setSyncStatus);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
     return () => {
+      unsubSync();
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
@@ -169,16 +173,36 @@ export function AppShell({ children }: { children: ReactNode }) {
           )}
 
           <div className="flex items-center justify-between px-1.5">
-            <span className="inline-flex items-center gap-2 text-xs text-ink-soft font-medium">
-              {online ? (
-                <>
-                  <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse-soft" />
-                  <span>{user ? 'Live sync ready' : 'Saved offline'}</span>
-                </>
-              ) : (
+            <span
+              className="inline-flex items-center gap-2 text-xs text-ink-soft font-medium"
+              title={syncStatus.state === 'error' ? syncStatus.lastError ?? 'Sync failed' : undefined}
+            >
+              {!online ? (
                 <>
                   <WifiOff className="h-3.5 w-3.5 text-warn" />
                   <span className="text-warn font-semibold">Offline mode</span>
+                </>
+              ) : user && syncStatus.state === 'error' ? (
+                <>
+                  <span className="h-2 w-2 rounded-full bg-danger" />
+                  <span className="text-danger font-semibold">Sync issue</span>
+                </>
+              ) : (
+                <>
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      syncStatus.state === 'syncing'
+                        ? 'bg-amber-400 animate-pulse-soft'
+                        : 'bg-emerald-500 animate-pulse-soft'
+                    }`}
+                  />
+                  <span>
+                    {user
+                      ? syncStatus.state === 'syncing'
+                        ? 'Syncing…'
+                        : 'Live sync ready'
+                      : 'Saved offline'}
+                  </span>
                 </>
               )}
             </span>

@@ -80,6 +80,11 @@ def ensure_admin_user(session_factory, username: str, password: str) -> None:
         if "username" not in cols:
             db.execute(text("ALTER TABLE users ADD COLUMN username VARCHAR(60)"))
             db.commit()
+        if inspect(bind).has_table("transactions"):
+            tx_cols = {c["name"] for c in inspect(bind).get_columns("transactions")}
+            if "split_with_id" not in tx_cols:
+                db.execute(text("ALTER TABLE transactions ADD COLUMN split_with_id VARCHAR(64)"))
+                db.commit()
 
         existing = db.execute(select(User).where(User.email == clean_user)).scalar_one_or_none()
         now = datetime.now(timezone.utc)

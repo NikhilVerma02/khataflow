@@ -107,6 +107,7 @@ class SyncTransaction(BaseModel):
     sharedPaise: int = Field(..., ge=0)
     statementOverride: Optional[str] = None
     refundOf: Optional[str] = Field(default=None, max_length=64)
+    splitWithId: Optional[str] = Field(default=None, max_length=64)
     note: str = Field(default="", max_length=500)
     createdAt: str = Field(..., min_length=1, max_length=40)
     updatedAt: str = Field(..., min_length=1, max_length=40)
@@ -180,6 +181,19 @@ class SyncSavingsGoal(BaseModel):
     deletedAt: Optional[str] = Field(default=None, max_length=40)
 
 
+class SyncPerson(BaseModel):
+    id: str = Field(..., min_length=1, max_length=64)
+    name: str = Field(..., min_length=1, max_length=80)
+    email: Optional[str] = Field(default=None, max_length=255)
+    linkedUserId: Optional[str] = Field(default=None, max_length=64)
+    connectionId: Optional[str] = Field(default=None, max_length=64)
+    note: str = Field(default="", max_length=500)
+    archived: bool = False
+    createdAt: str = Field(..., min_length=1, max_length=40)
+    updatedAt: str = Field(..., min_length=1, max_length=40)
+    deletedAt: Optional[str] = Field(default=None, max_length=40)
+
+
 class SyncBundle(BaseModel):
     paymentSources: list[SyncPaymentSource] = Field(default_factory=list, max_length=500)
     paymentApps: list[SyncPaymentApp] = Field(default_factory=list, max_length=500)
@@ -189,6 +203,7 @@ class SyncBundle(BaseModel):
     settings: Optional[SyncSettingsPayload] = None
     recurringExpenses: list[SyncRecurringExpense] = Field(default_factory=list, max_length=500)
     savingsGoals: list[SyncSavingsGoal] = Field(default_factory=list, max_length=500)
+    people: list[SyncPerson] = Field(default_factory=list, max_length=500)
 
 
 class SyncRequest(BaseModel):
