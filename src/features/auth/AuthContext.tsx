@@ -47,13 +47,16 @@ function saveAuthPref(pref: AuthPref): void {
 }
 
 export type AuthStatus = 'loading' | 'unauthenticated' | 'authenticated' | 'local';
+export type SessionCheckState = 'idle' | 'verifying' | 'unreachable';
 
 interface AuthContextValue {
   status: AuthStatus;
   user: SyncUser | null;
   serverUrl: string;
   bootError: string | null;
+  sessionCheckState: SessionCheckState;
   retrySessionCheck: () => void;
+  verifySessionNow: () => void;
   signIn: (serverUrl: string, email: string, password: string) => Promise<void>;
   signUp: (serverUrl: string, email: string, password: string, username?: string) => Promise<void>;
   signOut: () => Promise<void>;
@@ -69,6 +72,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<SyncUser | null>(null);
   const [serverUrl, setServerUrl] = useState(() => loadSyncConfig().serverUrl);
   const [bootError, setBootError] = useState<string | null>(null);
+  const [sessionCheckState, setSessionCheckState] = useState<SessionCheckState>('idle');
   const [checkSeq, setCheckSeq] = useState(0);
 
   const retrySessionCheck = useCallback(() => {
@@ -76,6 +80,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setStatus('loading');
     setCheckSeq((n) => n + 1);
   }, []);
+
+  const verifySessionNow = useCallback(() => {
+    setSessionCheckState('verifying');
+    fetchCurrentUser(serverUrl)
+      .then((current) => {
+        if (current) {
+          setUser(current);
+          setSessionCheckState('idle');
+          setStatus('authenticated');
+        } else {
+          setUser(null);
+          setSessionCheckState('idle');
+          setStatus('unauthenticated');
+        }
+      })
+      .catch(() => {
+        setSessionCheckState('unreachable');
+      });
+  }, [serverUrl]);
 
   useEffect(() => {
     let active = true;
@@ -85,6 +108,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setBootError(null);
 
     if (pref.localOnly) {
+      setSessionCheckState('idle');
       setStatus('local');
       return;
     }
@@ -97,20 +121,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (hasSavedSession && cachedUser) {
       setUser(cachedUser);
       setStatus('authenticated');
+      setSessionCheckState('verifying');
     }
 
     const verifySession = () => {
+      if (hasSavedSession) setSessionCheckState('verifying');
       fetchCurrentUser(cfg.serverUrl)
         .then((current) => {
           if (!active) return;
           if (current) {
             setUser(current);
             setBootError(null);
+            setSessionCheckState('idle');
             setStatus('authenticated');
           } else {
             // Explicit HTTP 401 — session genuinely expired or revoked
             setUser(null);
             setBootError(null);
+            setSessionCheckState('idle');
             setStatus('unauthenticated');
           }
         })
@@ -118,12 +146,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (!active) return;
           // Timeout, offline, or Render cold-start 502/503 must NEVER log out a signed-in user
           if (hasSavedSession) {
+            setSessionCheckState('unreachable');
             return;
           }
           if (savedToken) {
             setBootError('The server is still waking up. Tap Retry to finish loading your session.');
             return;
           }
+          setSessionCheckState('idle');
           setStatus('unauthenticated');
         });
     };
@@ -161,6 +191,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     saveAuthPref({ localOnly: false, lastUserId: signedInUser.id });
     saveCachedUser(signedInUser);
     setBootError(null);
+    setSessionCheckState('idle');
     setServerUrl(cleanUrl);
     setUser(signedInUser);
 
@@ -204,6 +235,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     saveAuthPref({ localOnly: false, lastUserId: prevPref.lastUserId });
     setUser(null);
     setBootError(null);
+    setSessionCheckState('idle');
     setStatus('unauthenticated');
   }, [serverUrl, user?.csrfToken]);
 
@@ -220,6 +252,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     saveAuthPref({ localOnly: false, lastUserId: prevPref.lastUserId });
     setUser(null);
     setBootError(null);
+    setSessionCheckState('idle');
     setStatus('unauthenticated');
   }, [serverUrl, user?.csrfToken]);
 
@@ -228,6 +261,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     saveAuthPref({ localOnly: true, lastUserId: prevPref.lastUserId });
     setUser(null);
     setBootError(null);
+    setSessionCheckState('idle');
     setStatus('local');
   }, []);
 
@@ -235,6 +269,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const prevPref = loadAuthPref();
     saveAuthPref({ localOnly: false, lastUserId: prevPref.lastUserId });
     setBootError(null);
+    setSessionCheckState('idle');
     setStatus('unauthenticated');
   }, []);
 
@@ -245,7 +280,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user,
         serverUrl,
         bootError,
+        sessionCheckState,
         retrySessionCheck,
+        verifySessionNow,
         signIn,
         signUp,
         signOut,

@@ -20,6 +20,7 @@ import { FinanceChatbot } from '../features/rag/FinanceChatbot';
 import { RemindersBell } from '../features/reminders/RemindersBell';
 import { AutoSyncRunner } from '../features/sync/AutoSyncRunner';
 import { getLiveSyncStatus, onSyncStatusChange } from '../features/sync/syncClient';
+import { SyncStatusPill } from './SyncStatusPill';
 import { useTheme } from './ThemeProvider';
 
 const navItems = [
@@ -67,6 +68,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className="min-h-dvh flex aurora-canvas text-ink">
       <AutoSyncRunner />
+      <SyncStatusPill />
       {/* Desktop sidebar */}
       <aside className="hidden lg:flex lg:w-[264px] lg:flex-col lg:fixed lg:inset-y-0 border-r border-line glass-bar px-4 py-6 z-30">
         <NavLink to="/" className="flex items-center gap-3 px-2.5 mb-8 group">
