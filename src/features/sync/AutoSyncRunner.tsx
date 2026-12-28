@@ -52,30 +52,32 @@ export function AutoSyncRunner() {
     let timer: number | null = null;
     let active = true;
 
-    const triggerSync = () => {
+    const triggerSync = (silent: boolean) => {
       if (!active) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const cfg = loadSyncConfig();
-      void runIncrementalSync(serverUrl, cfg.lastSyncedAt, user.csrfToken, user).catch(() => {
-        // Silent background retry on next trigger
-      });
+      void runIncrementalSync(serverUrl, cfg.lastSyncedAt, user.csrfToken, user, { silent }).catch(
+        () => {
+          // Silent background retry on next trigger
+        },
+      );
     };
 
     const scheduleSoon = () => {
       if (timer !== null) window.clearTimeout(timer);
-      timer = window.setTimeout(triggerSync, 500);
+      timer = window.setTimeout(() => triggerSync(false), 500);
     };
 
-    // Sync immediately on enter
-    triggerSync();
+    // Visible initial sync on enter; quiet background polling every 30s afterward
+    triggerSync(false);
 
     const unsub = onLocalDataChanged(scheduleSoon);
-    const onFocus = () => triggerSync();
+    const onFocus = () => triggerSync(true);
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') triggerSync();
+      if (document.visibilityState === 'visible') triggerSync(true);
     };
-    const interval = window.setInterval(triggerSync, 8_000);
+    const interval = window.setInterval(() => triggerSync(true), 30_000);
 
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onVisibility);

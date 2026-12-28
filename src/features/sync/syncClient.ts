@@ -152,9 +152,16 @@ export interface LiveSyncStatus {
   state: 'idle' | 'syncing' | 'error';
   lastError: string | null;
   lastSuccessAt: string | null;
+  /** True only for initial connect, manual Retry, or user-initiated writes (suppresses pill spam on quiet polls). */
+  visible: boolean;
 }
 
-let liveSyncStatus: LiveSyncStatus = { state: 'idle', lastError: null, lastSuccessAt: null };
+let liveSyncStatus: LiveSyncStatus = {
+  state: 'idle',
+  lastError: null,
+  lastSuccessAt: null,
+  visible: false,
+};
 const syncStatusListeners = new Set<(s: LiveSyncStatus) => void>();
 
 function setLiveSyncStatus(next: LiveSyncStatus): void {
@@ -173,6 +180,20 @@ export function onSyncStatusChange(listener: (s: LiveSyncStatus) => void): () =>
   return () => {
     syncStatusListeners.delete(listener);
   };
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = 25_000,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
 }
 
 export function displayNameFromEmail(email: string | null | undefined): string {
@@ -359,10 +380,14 @@ export async function downloadServerExport(serverUrl: string): Promise<void> {
 }
 
 export async function fetchHouseholdStatus(serverUrl: string): Promise<HouseholdStatus> {
-  const res = await fetch(`${baseUrl(serverUrl)}/api/household`, {
-    credentials: 'include',
-    headers: buildAuthHeaders(),
-  });
+  const res = await fetchWithTimeout(
+    `${baseUrl(serverUrl)}/api/household`,
+    {
+      credentials: 'include',
+      headers: buildAuthHeaders(),
+    },
+    25_000,
+  );
   if (!res.ok) throw new Error(await parseError(res));
   const data = (await res.json()) as Partial<HouseholdStatus>;
   return {
@@ -536,6 +561,7 @@ export async function runIncrementalSync(
   _since: string | null,
   csrfToken?: string,
   currentUser?: SyncUser,
+  options?: { silent?: boolean },
 ): Promise<{
   serverTime: string;
   pushed: number;
@@ -543,8 +569,10 @@ export async function runIncrementalSync(
   sharedPushed: number;
   sharedPulled: number;
 }> {
+  const silent = Boolean(options?.silent);
   if (inFlightSync) {
-    pendingResync = true;
+    // Only queue a follow-up sync for real user writes / explicit syncs — never from quiet background polls
+    if (!silent) pendingResync = true;
     return inFlightSync;
   }
 
@@ -554,6 +582,7 @@ export async function runIncrementalSync(
       state: 'syncing',
       lastError: liveSyncStatus.lastError,
       lastSuccessAt: liveSyncStatus.lastSuccessAt,
+      visible: !silent,
     });
 
     const [
@@ -604,15 +633,19 @@ export async function runIncrementalSync(
     };
 
     const token = csrfToken || readCsrfCookie() || '';
-    const res = await fetch(`${baseUrl(serverUrl)}/api/sync`, {
-      method: 'POST',
-      headers: buildAuthHeaders({
-        'Content-Type': 'application/json',
-        'X-CSRF-Token': token,
-      }),
-      credentials: 'include',
-      body: JSON.stringify({ since: null, changes: outgoing }),
-    });
+    const res = await fetchWithTimeout(
+      `${baseUrl(serverUrl)}/api/sync`,
+      {
+        method: 'POST',
+        headers: buildAuthHeaders({
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': token,
+        }),
+        credentials: 'include',
+        body: JSON.stringify({ since: null, changes: outgoing }),
+      },
+      25_000,
+    );
     if (!res.ok) throw new Error(await parseError(res));
 
     const body = (await res.json()) as {
@@ -770,16 +803,20 @@ export async function runIncrementalSync(
             })
             .filter((item): item is NonNullable<typeof item> => item !== null);
 
-          const sRes = await fetch(`${baseUrl(serverUrl)}/api/household/sync`, {
-            method: 'POST',
-            headers: buildAuthHeaders({
-              'Content-Type': 'application/json',
-              'X-CSRF-Token': token,
-            }),
-            credentials: 'include',
-            // Pull with since=null so clock skew / newly accepted invites never hide partner splits
-            body: JSON.stringify({ since: null, entries: outgoingShared }),
-          });
+          const sRes = await fetchWithTimeout(
+            `${baseUrl(serverUrl)}/api/household/sync`,
+            {
+              method: 'POST',
+              headers: buildAuthHeaders({
+                'Content-Type': 'application/json',
+                'X-CSRF-Token': token,
+              }),
+              credentials: 'include',
+              // Pull with since=null so clock skew / newly accepted invites never hide partner splits
+              body: JSON.stringify({ since: null, entries: outgoingShared }),
+            },
+            25_000,
+          );
 
           if (sRes.ok) {
             const sBody = (await sRes.json()) as {
@@ -908,6 +945,7 @@ export async function runIncrementalSync(
       state: 'idle',
       lastError: null,
       lastSuccessAt: body.serverTime,
+      visible: !silent,
     });
     return {
       serverTime: body.serverTime,
@@ -926,6 +964,7 @@ export async function runIncrementalSync(
       state: 'error',
       lastError: err instanceof Error ? err.message : 'Sync failed.',
       lastSuccessAt: liveSyncStatus.lastSuccessAt,
+      visible: true,
     });
     throw err;
   } finally {
@@ -933,7 +972,9 @@ export async function runIncrementalSync(
     if (pendingResync) {
       pendingResync = false;
       const cfg = loadSyncConfig();
-      void runIncrementalSync(serverUrl, cfg.lastSyncedAt, csrfToken, currentUser).catch(() => {
+      void runIncrementalSync(serverUrl, cfg.lastSyncedAt, csrfToken, currentUser, {
+        silent: false,
+      }).catch(() => {
         // Silent retry on next interval
       });
     }

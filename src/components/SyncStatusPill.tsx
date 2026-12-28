@@ -54,7 +54,8 @@ export function SyncStatusPill() {
       return;
     }
 
-    const isBusy = sessionCheckState === 'verifying' || syncStatus.state === 'syncing';
+    const isBusy =
+      sessionCheckState === 'verifying' || (syncStatus.state === 'syncing' && syncStatus.visible);
     const isError = sessionCheckState === 'unreachable' || syncStatus.state === 'error';
 
     if (isError && !isBusy) {

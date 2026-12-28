@@ -496,12 +496,58 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
         user, _sess = current
         applied = 0
 
+        # Batch-load existing rows once per table (avoids N+1 queries over remote Postgres)
+        sources_by_id = {
+            r.id: r
+            for r in db.execute(
+                select(SyncedPaymentSource).where(SyncedPaymentSource.user_id == user.id)
+            ).scalars().all()
+        }
+        apps_by_id = {
+            r.id: r
+            for r in db.execute(
+                select(SyncedPaymentApp).where(SyncedPaymentApp.user_id == user.id)
+            ).scalars().all()
+        }
+        cats_by_id = {
+            r.id: r
+            for r in db.execute(
+                select(SyncedCategory).where(SyncedCategory.user_id == user.id)
+            ).scalars().all()
+        }
+        txs_by_id = {
+            r.id: r
+            for r in db.execute(
+                select(SyncedTransaction).where(SyncedTransaction.user_id == user.id)
+            ).scalars().all()
+        }
+        metas_by_id = {
+            r.id: r
+            for r in db.execute(
+                select(SyncedCardStatementMeta).where(SyncedCardStatementMeta.user_id == user.id)
+            ).scalars().all()
+        }
+        recurring_by_id = {
+            r.id: r
+            for r in db.execute(
+                select(SyncedRecurringExpense).where(SyncedRecurringExpense.user_id == user.id)
+            ).scalars().all()
+        }
+        goals_by_id = {
+            r.id: r
+            for r in db.execute(
+                select(SyncedSavingsGoal).where(SyncedSavingsGoal.user_id == user.id)
+            ).scalars().all()
+        }
+        people_by_id = {
+            r.id: r
+            for r in db.execute(
+                select(SyncedPerson).where(SyncedPerson.user_id == user.id)
+            ).scalars().all()
+        }
+
         for item in payload.changes.paymentSources:
-            existing = db.execute(
-                select(SyncedPaymentSource).where(
-                    and_(SyncedPaymentSource.user_id == user.id, SyncedPaymentSource.id == item.id)
-                )
-            ).scalar_one_or_none()
+            existing = sources_by_id.get(item.id)
             if existing is None:
                 db.add(
                     SyncedPaymentSource(
@@ -529,11 +575,7 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
                 applied += 1
 
         for item in payload.changes.paymentApps:
-            existing = db.execute(
-                select(SyncedPaymentApp).where(
-                    and_(SyncedPaymentApp.user_id == user.id, SyncedPaymentApp.id == item.id)
-                )
-            ).scalar_one_or_none()
+            existing = apps_by_id.get(item.id)
             if existing is None:
                 db.add(
                     SyncedPaymentApp(
@@ -555,11 +597,7 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
                 applied += 1
 
         for item in payload.changes.categories:
-            existing = db.execute(
-                select(SyncedCategory).where(
-                    and_(SyncedCategory.user_id == user.id, SyncedCategory.id == item.id)
-                )
-            ).scalar_one_or_none()
+            existing = cats_by_id.get(item.id)
             if existing is None:
                 db.add(
                     SyncedCategory(
@@ -583,11 +621,7 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
                 applied += 1
 
         for item in payload.changes.transactions:
-            existing = db.execute(
-                select(SyncedTransaction).where(
-                    and_(SyncedTransaction.user_id == user.id, SyncedTransaction.id == item.id)
-                )
-            ).scalar_one_or_none()
+            existing = txs_by_id.get(item.id)
             if existing is None:
                 db.add(
                     SyncedTransaction(
@@ -633,14 +667,7 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
                 applied += 1
 
         for item in payload.changes.cardStatementMeta:
-            existing = db.execute(
-                select(SyncedCardStatementMeta).where(
-                    and_(
-                        SyncedCardStatementMeta.user_id == user.id,
-                        SyncedCardStatementMeta.id == item.id,
-                    )
-                )
-            ).scalar_one_or_none()
+            existing = metas_by_id.get(item.id)
             if existing is None:
                 db.add(
                     SyncedCardStatementMeta(
@@ -659,14 +686,7 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
                 applied += 1
 
         for item in payload.changes.recurringExpenses:
-            existing_r = db.execute(
-                select(SyncedRecurringExpense).where(
-                    and_(
-                        SyncedRecurringExpense.user_id == user.id,
-                        SyncedRecurringExpense.id == item.id,
-                    )
-                )
-            ).scalar_one_or_none()
+            existing_r = recurring_by_id.get(item.id)
             if existing_r is None:
                 db.add(
                     SyncedRecurringExpense(
@@ -714,14 +734,7 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
                 applied += 1
 
         for item in payload.changes.savingsGoals:
-            existing_g = db.execute(
-                select(SyncedSavingsGoal).where(
-                    and_(
-                        SyncedSavingsGoal.user_id == user.id,
-                        SyncedSavingsGoal.id == item.id,
-                    )
-                )
-            ).scalar_one_or_none()
+            existing_g = goals_by_id.get(item.id)
             if existing_g is None:
                 db.add(
                     SyncedSavingsGoal(
@@ -751,11 +764,7 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
                 applied += 1
 
         for item in payload.changes.people:
-            existing_p = db.execute(
-                select(SyncedPerson).where(
-                    and_(SyncedPerson.user_id == user.id, SyncedPerson.id == item.id)
-                )
-            ).scalar_one_or_none()
+            existing_p = people_by_id.get(item.id)
             if existing_p is None:
                 db.add(
                     SyncedPerson(
