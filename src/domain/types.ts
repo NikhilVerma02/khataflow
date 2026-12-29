@@ -100,10 +100,22 @@ export interface CardStatementMeta {
   updatedAt: string;
 }
 
+export interface ScheduledReminderPrefs {
+  cardDueEnabled: boolean;
+  recurringDueEnabled: boolean;
+  fridaySettleEnabled: boolean;
+}
+
 export interface Settings {
   monthlyBudgetPaise: Paise | null;
   flatmateName: string;
   theme: ThemePreference;
+  /** User's own public receive UPI ID (e.g. nikhil@ybl) shared privately with connected friends. */
+  upiId?: string;
+  /** Compressed WebP data URL of user's own receive QR screenshot (≤ 120 KB). */
+  upiQrDataUrl?: string;
+  /** Preferences for daily scheduled Web Push reminders. */
+  scheduledReminders?: ScheduledReminderPrefs;
 }
 
 export type RecurringFrequency = 'monthly' | 'weekly' | 'yearly';
@@ -157,6 +169,10 @@ export interface Person {
   id: string;
   name: string;
   email?: string;
+  /** Public receiving UPI ID (synced from partner's profile for connected users, or entered manually for local members). */
+  upiId?: string;
+  /** Compressed WebP receive QR image (synced from partner's own profile when connected). */
+  upiQrDataUrl?: string;
   /** Backend user ID when connected via invite code for 2-way split sync. */
   linkedUserId?: string;
   /** Active household_connections.id linking me to this user. */

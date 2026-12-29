@@ -80,10 +80,27 @@ def ensure_admin_user(session_factory, username: str, password: str) -> None:
         if "username" not in cols:
             db.execute(text("ALTER TABLE users ADD COLUMN username VARCHAR(60)"))
             db.commit()
+        for col_name, col_ddl in (
+            ("upi_id", "VARCHAR(120)"),
+            ("upi_qr_data", "TEXT"),
+            ("reminder_prefs_json", "TEXT"),
+            ("last_scheduled_push_date", "VARCHAR(10)"),
+        ):
+            if col_name not in cols:
+                db.execute(text(f"ALTER TABLE users ADD COLUMN {col_name} {col_ddl}"))
+                db.commit()
         if inspect(bind).has_table("transactions"):
             tx_cols = {c["name"] for c in inspect(bind).get_columns("transactions")}
             if "split_with_id" not in tx_cols:
                 db.execute(text("ALTER TABLE transactions ADD COLUMN split_with_id VARCHAR(64)"))
+                db.commit()
+        if inspect(bind).has_table("people"):
+            p_cols = {c["name"] for c in inspect(bind).get_columns("people")}
+            if "upi_id" not in p_cols:
+                db.execute(text("ALTER TABLE people ADD COLUMN upi_id VARCHAR(120)"))
+                db.commit()
+            if "upi_qr_data" not in p_cols:
+                db.execute(text("ALTER TABLE people ADD COLUMN upi_qr_data TEXT"))
                 db.commit()
 
         existing = db.execute(select(User).where(User.email == clean_user)).scalar_one_or_none()

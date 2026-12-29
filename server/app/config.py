@@ -38,6 +38,7 @@ class ServerSettings:
     vapid_public_key: str = ""
     vapid_private_key: str = ""
     vapid_subject: str = "mailto:admin@khataflow.local"
+    cron_secret: str = ""
 
 
 def load_settings() -> ServerSettings:
@@ -68,4 +69,5 @@ def load_settings() -> ServerSettings:
         vapid_public_key=os.getenv("VAPID_PUBLIC_KEY", "").strip(),
         vapid_private_key=os.getenv("VAPID_PRIVATE_KEY", "").strip(),
         vapid_subject=os.getenv("VAPID_SUBJECT", "mailto:admin@khataflow.local").strip(),
+        cron_secret=os.getenv("CRON_SECRET", "").strip(),
     )

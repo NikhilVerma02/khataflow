@@ -2,6 +2,7 @@ import { Bell, BellRing, Send } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useToast } from '../../components/Toast';
 import { Button, Card } from '../../components/ui';
+import { formatUserError, updateSettings, type StoredSettings } from '../../data';
 import { useAuth } from '../auth/AuthContext';
 import {
   sendServerTestPush,
@@ -19,11 +20,30 @@ import {
  * Settings card for controlling split reminders, browser alerts, and
  * closed-app W3C Web Push (VAPID) lock-screen notifications.
  */
-export function ReminderSettingsCard() {
+export function ReminderSettingsCard({ settings }: { settings?: StoredSettings }) {
   const { showToast } = useToast();
   const { user, serverUrl } = useAuth();
   const { prefs, permission } = useReminders();
   const [pushState, setPushState] = useState<'unknown' | 'active' | 'unconfigured' | 'off'>('unknown');
+  const scheduled = settings?.scheduledReminders ?? {
+    cardDueEnabled: true,
+    recurringDueEnabled: true,
+    fridaySettleEnabled: false,
+  };
+
+  const updateScheduled = async (patch: Partial<typeof scheduled>) => {
+    try {
+      await updateSettings({
+        scheduledReminders: {
+          ...scheduled,
+          ...patch,
+        },
+      });
+      showToast({ message: 'Scheduled reminder preference saved', tone: 'success' });
+    } catch (err) {
+      showToast({ message: formatUserError(err, 'Could not save reminder setting.'), tone: 'danger' });
+    }
+  };
 
   useEffect(() => {
     if (!user || permission !== 'granted' || !prefs.browserNotificationsEnabled) {
@@ -173,6 +193,54 @@ export function ReminderSettingsCard() {
             </span>
           </span>
         </label>
+
+        <div className="pt-3 mt-1 border-t border-line space-y-2.5">
+          <p className="text-xs font-semibold uppercase tracking-wide text-ink-soft">
+            Daily scheduled push alerts (9:00 AM IST)
+          </p>
+          <label className="flex items-start gap-2.5 text-sm cursor-pointer">
+            <input
+              type="checkbox"
+              checked={scheduled.cardDueEnabled}
+              onChange={(e) => void updateScheduled({ cardDueEnabled: e.target.checked })}
+              className="mt-1 h-4 w-4 accent-teal-600"
+            />
+            <span>
+              <span className="font-medium block">Credit card bill due alerts</span>
+              <span className="text-xs text-ink-muted">
+                Push alert 3 days before and on each active card&apos;s due date.
+              </span>
+            </span>
+          </label>
+          <label className="flex items-start gap-2.5 text-sm cursor-pointer">
+            <input
+              type="checkbox"
+              checked={scheduled.recurringDueEnabled}
+              onChange={(e) => void updateScheduled({ recurringDueEnabled: e.target.checked })}
+              className="mt-1 h-4 w-4 accent-teal-600"
+            />
+            <span>
+              <span className="font-medium block">Recurring bill alerts</span>
+              <span className="text-xs text-ink-muted">
+                Push alert 1 day before and on the due day for rent, Wi-Fi &amp; subscriptions.
+              </span>
+            </span>
+          </label>
+          <label className="flex items-start gap-2.5 text-sm cursor-pointer">
+            <input
+              type="checkbox"
+              checked={scheduled.fridaySettleEnabled}
+              onChange={(e) => void updateScheduled({ fridaySettleEnabled: e.target.checked })}
+              className="mt-1 h-4 w-4 accent-teal-600"
+            />
+            <span>
+              <span className="font-medium block">Friday settle-up nudge</span>
+              <span className="text-xs text-ink-muted">
+                Weekly reminder to check and clear splits with connected friends before the weekend.
+              </span>
+            </span>
+          </label>
+        </div>
       </div>
 
       <div className="flex flex-wrap gap-2 pt-1">

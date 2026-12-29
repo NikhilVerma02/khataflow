@@ -139,10 +139,16 @@ def build_household_router(
         partner_id = conn.user_b_id if is_initiator else conn.user_a_id
         partner_email: Optional[str] = None
         partner_username: Optional[str] = None
+        partner_upi_id: Optional[str] = None
+        partner_upi_qr_data: Optional[str] = None
         if partner_id:
             partner = db.execute(select(User).where(User.id == partner_id)).scalar_one_or_none()
             partner_email = partner.email if partner else None
             partner_username = partner.username if partner else None
+            # Privacy: ONLY share receiving UPI ID & QR with actively accepted connections
+            if conn.status == "accepted" and partner:
+                partner_upi_id = partner.upi_id
+                partner_upi_qr_data = partner.upi_qr_data
         return HouseholdConnectionPublic(
             id=conn.id,
             status=conn.status,
@@ -151,6 +157,8 @@ def build_household_router(
             partnerEmail=partner_email,
             partnerUsername=partner_username,
             partnerUserId=partner_id,
+            partnerUpiId=partner_upi_id,
+            partnerUpiQrData=partner_upi_qr_data,
             isInitiator=is_initiator,
             createdAt=conn.created_at,
             updatedAt=conn.updated_at,

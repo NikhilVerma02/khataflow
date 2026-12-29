@@ -8,6 +8,7 @@ import {
   Mail,
   Pencil,
   Plus,
+  QrCode,
   RefreshCw,
   Send,
   Trash2,
@@ -68,6 +69,7 @@ export function PeoplePage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [upiId, setUpiId] = useState('');
   const [note, setNote] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
   const [acceptCode, setAcceptCode] = useState('');
@@ -78,6 +80,8 @@ export function PeoplePage() {
     id: string;
     name: string;
     balancePaise: number;
+    upiId?: string;
+    upiQrDataUrl?: string;
   } | null>(null);
 
   const query = useLiveQuery(async () => {
@@ -123,6 +127,7 @@ export function PeoplePage() {
     setEditingId(null);
     setName('');
     setEmail('');
+    setUpiId('');
     setNote('');
     setError('');
     setShowAddPanel(false);
@@ -132,6 +137,7 @@ export function PeoplePage() {
     setEditingId(p.id);
     setName(p.name);
     setEmail(p.email ?? '');
+    setUpiId(p.upiId ?? '');
     setNote(p.note);
     setAddTab('local');
     setError('');
@@ -164,6 +170,7 @@ export function PeoplePage() {
       const payload = {
         name: name.trim(),
         email: email.trim(),
+        upiId: upiId.trim(),
         note: note.trim(),
       };
       if (editingId) {
@@ -482,7 +489,15 @@ export function PeoplePage() {
                     onChange={(e) => setEmail(e.target.value)}
                   />
                 </Field>
-                <Field label="Note (optional)" htmlFor="person-note" className="sm:col-span-2">
+                <Field label="UPI ID (optional, for local member)" htmlFor="person-upi">
+                  <Input
+                    id="person-upi"
+                    placeholder="e.g. ashu@ybl"
+                    value={upiId}
+                    onChange={(e) => setUpiId(e.target.value)}
+                  />
+                </Field>
+                <Field label="Note (optional)" htmlFor="person-note">
                   <Input
                     id="person-note"
                     placeholder="e.g. Flatmate, Trip buddy"
@@ -558,6 +573,12 @@ export function PeoplePage() {
                           Local
                         </span>
                       )}
+                      {(person.upiId || person.upiQrDataUrl) && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-surface-subtle border border-line px-2 py-0.5 text-[10px] font-semibold text-ink-muted">
+                          <QrCode className="h-3 w-3 text-accent-ink" />
+                          UPI ready
+                        </span>
+                      )}
                       {person.archived && (
                         <span className="rounded-full bg-surface-subtle px-2 py-0.5 text-[10px] font-semibold text-ink-soft">
                           Archived
@@ -624,14 +645,20 @@ export function PeoplePage() {
                     )}
                     {!person.archived && (
                       <Button
-                        variant="secondary"
+                        variant={balancePaise < 0 && (person.upiId || person.upiQrDataUrl) ? 'primary' : 'secondary'}
                         className="min-h-[38px] text-xs px-3"
                         onClick={() =>
-                          setSettleTarget({ id: person.id, name: person.name, balancePaise })
+                          setSettleTarget({
+                            id: person.id,
+                            name: person.name,
+                            balancePaise,
+                            upiId: person.upiId,
+                            upiQrDataUrl: person.upiQrDataUrl,
+                          })
                         }
                       >
                         <ArrowLeftRight className="h-3.5 w-3.5" />
-                        Settle
+                        {balancePaise < 0 && (person.upiId || person.upiQrDataUrl) ? 'Pay / Settle' : 'Settle'}
                       </Button>
                     )}
                     <button
@@ -689,6 +716,8 @@ export function PeoplePage() {
         flatmateName={settleTarget?.name ?? 'Flatmate'}
         runningBalancePaise={settleTarget?.balancePaise ?? 0}
         splitWithId={settleTarget?.id}
+        upiId={settleTarget?.upiId}
+        upiQrDataUrl={settleTarget?.upiQrDataUrl}
       />
     </div>
   );

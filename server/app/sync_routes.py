@@ -10,6 +10,7 @@ Security guarantees:
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Optional
@@ -52,6 +53,7 @@ from .security import SlidingWindowRateLimiter
 from .sync_schemas import (
     AuthCredentials,
     LoginCredentials,
+    ScheduledReminderPrefsPayload,
     SyncBundle,
     SyncCardStatementMeta,
     SyncCategory,
@@ -177,6 +179,16 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
                 return and_(model.user_id == user_id, model.updated_at > since)
             return model.user_id == user_id
 
+        user_row = db.execute(select(User).where(User.id == user_id)).scalar_one_or_none()
+        parsed_prefs: Optional[ScheduledReminderPrefsPayload] = None
+        if user_row and user_row.reminder_prefs_json:
+            try:
+                parsed_prefs = ScheduledReminderPrefsPayload.model_validate(
+                    json.loads(user_row.reminder_prefs_json)
+                )
+            except Exception:
+                parsed_prefs = None
+
         sources = db.execute(select(SyncedPaymentSource).where(filter_clause(SyncedPaymentSource))).scalars().all()
         apps = db.execute(select(SyncedPaymentApp).where(filter_clause(SyncedPaymentApp))).scalars().all()
         cats = db.execute(select(SyncedCategory).where(filter_clause(SyncedCategory))).scalars().all()
@@ -272,6 +284,9 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
                     flatmateName=user_settings.flatmate_name,
                     theme=user_settings.theme,  # type: ignore[arg-type]
                     lastBackupAt=user_settings.last_backup_at,
+                    upiId=user_row.upi_id if user_row else None,
+                    upiQrDataUrl=user_row.upi_qr_data if user_row else None,
+                    scheduledReminders=parsed_prefs,
                     updatedAt=user_settings.updated_at,
                 )
                 if user_settings
@@ -321,6 +336,8 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
                     id=p.id,
                     name=p.name,
                     email=p.email,
+                    upiId=p.upi_id,
+                    upiQrDataUrl=p.upi_qr_data,
                     linkedUserId=p.linked_user_id,
                     connectionId=p.connection_id,
                     note=p.note,
@@ -772,6 +789,8 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
                         user_id=user.id,
                         name=item.name,
                         email=item.email,
+                        upi_id=item.upiId,
+                        upi_qr_data=item.upiQrDataUrl,
                         linked_user_id=item.linkedUserId,
                         connection_id=item.connectionId,
                         note=item.note,
@@ -785,6 +804,8 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
             elif item.updatedAt > existing_p.updated_at:
                 existing_p.name = item.name
                 existing_p.email = item.email
+                existing_p.upi_id = item.upiId
+                existing_p.upi_qr_data = item.upiQrDataUrl
                 existing_p.linked_user_id = item.linkedUserId
                 existing_p.connection_id = item.connectionId
                 existing_p.note = item.note
@@ -809,6 +830,10 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
                         updated_at=s_in.updatedAt,
                     )
                 )
+                user.upi_id = s_in.upiId
+                user.upi_qr_data = s_in.upiQrDataUrl
+                if s_in.scheduledReminders is not None:
+                    user.reminder_prefs_json = json.dumps(s_in.scheduledReminders.model_dump())
                 applied += 1
             elif s_in.updatedAt > existing_s.updated_at:
                 existing_s.monthly_budget_paise = s_in.monthlyBudgetPaise
@@ -816,6 +841,10 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
                 existing_s.theme = s_in.theme
                 existing_s.last_backup_at = s_in.lastBackupAt
                 existing_s.updated_at = s_in.updatedAt
+                user.upi_id = s_in.upiId
+                user.upi_qr_data = s_in.upiQrDataUrl
+                if s_in.scheduledReminders is not None:
+                    user.reminder_prefs_json = json.dumps(s_in.scheduledReminders.model_dump())
                 applied += 1
 
         db.commit()

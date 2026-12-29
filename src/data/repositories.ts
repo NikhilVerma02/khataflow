@@ -85,14 +85,23 @@ export async function updateSettings(
       patch.monthlyBudgetPaise !== undefined ? patch.monthlyBudgetPaise : current.monthlyBudgetPaise,
     flatmateName: patch.flatmateName !== undefined ? patch.flatmateName : current.flatmateName,
     theme: patch.theme !== undefined ? patch.theme : current.theme,
+    upiId: patch.upiId !== undefined ? patch.upiId : current.upiId,
+    upiQrDataUrl: patch.upiQrDataUrl !== undefined ? patch.upiQrDataUrl : current.upiQrDataUrl,
+    scheduledReminders:
+      patch.scheduledReminders !== undefined
+        ? patch.scheduledReminders
+        : current.scheduledReminders,
   });
   const next: StoredSettings = {
     ...current,
     ...parsed,
     monthlyBudgetPaise: parsed.monthlyBudgetPaise === 0 ? null : parsed.monthlyBudgetPaise,
+    upiId: parsed.upiId ? parsed.upiId : undefined,
+    upiQrDataUrl: parsed.upiQrDataUrl ? parsed.upiQrDataUrl : undefined,
     updatedAt: nowISO(),
   };
   await database.settings.put(next);
+  if (database === db) notifyLocalDataChanged();
   return next;
 }
 
@@ -840,12 +849,14 @@ export async function createPerson(
     id: makeId(),
     name: parsed.name,
     email: parsed.email || undefined,
+    upiId: parsed.upiId || undefined,
     note: parsed.note,
     archived: false,
     createdAt: timestamp,
     updatedAt: timestamp,
   };
   await database.people.put(person);
+  if (database === db) notifyLocalDataChanged();
   return person;
 }
 
@@ -864,10 +875,12 @@ export async function updatePerson(
     ...existing,
     name: parsed.name,
     email: parsed.email || undefined,
+    upiId: parsed.upiId !== undefined ? parsed.upiId || undefined : existing.upiId,
     note: parsed.note,
     updatedAt: nowISO(),
   };
   await database.people.put(updated);
+  if (database === db) notifyLocalDataChanged();
   return updated;
 }
 

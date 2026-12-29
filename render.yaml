@@ -36,3 +36,5 @@ services:
         sync: false
       - key: VAPID_SUBJECT
         value: "mailto:admin@khataflow.local"
+      - key: CRON_SECRET
+        generateValue: true

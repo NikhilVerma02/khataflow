@@ -87,6 +87,15 @@ export const categoryInputSchema = z.object({
   monthlyLimitPaise: paisePositiveSchema.optional(),
 });
 
+const UPI_ID_RE = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9.-]{1,63}$/;
+const QR_DATA_RE = /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/;
+
+export const scheduledReminderPrefsSchema = z.object({
+  cardDueEnabled: z.boolean().default(true),
+  recurringDueEnabled: z.boolean().default(true),
+  fridaySettleEnabled: z.boolean().default(false),
+});
+
 export const settingsInputSchema = z.object({
   monthlyBudgetPaise: paiseNonNegativeSchema.nullable(),
   flatmateName: z
@@ -95,6 +104,19 @@ export const settingsInputSchema = z.object({
     .min(1, 'Flatmate name cannot be empty.')
     .max(40, 'Name must be 40 characters or fewer.'),
   theme: themePreferenceSchema,
+  upiId: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .refine((v) => !v || UPI_ID_RE.test(v), 'Enter a valid UPI ID (e.g. name@ybl).')
+    .optional(),
+  upiQrDataUrl: z
+    .string()
+    .trim()
+    .max(180_000, 'QR image is too large (max ~130 KB after compression).')
+    .refine((v) => !v || QR_DATA_RE.test(v), 'Invalid QR image format.')
+    .optional(),
+  scheduledReminders: scheduledReminderPrefsSchema.optional(),
 });
 
 export const transactionInputSchema = z
@@ -206,6 +228,13 @@ export const personInputSchema = z.object({
     .string()
     .trim()
     .email('Enter a valid email address.')
+    .optional()
+    .or(z.literal('')),
+  upiId: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .refine((v) => !v || UPI_ID_RE.test(v), 'Enter a valid UPI ID (e.g. name@ybl).')
     .optional()
     .or(z.literal('')),
   note: z.string().trim().max(160, 'Note must be 160 characters or fewer.').default(''),

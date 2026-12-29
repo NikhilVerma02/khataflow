@@ -118,6 +118,8 @@ export interface HouseholdConnectionInfo {
   partnerEmail: string | null;
   partnerUsername?: string | null;
   partnerUserId: string | null;
+  partnerUpiId?: string | null;
+  partnerUpiQrData?: string | null;
   isInitiator: boolean;
   createdAt: string;
   updatedAt: string;
@@ -144,6 +146,13 @@ interface SyncBundle {
     flatmateName: string;
     theme: 'light' | 'dark' | 'system';
     lastBackupAt?: string | null;
+    upiId?: string | null;
+    upiQrDataUrl?: string | null;
+    scheduledReminders?: {
+      cardDueEnabled: boolean;
+      recurringDueEnabled: boolean;
+      fridaySettleEnabled: boolean;
+    } | null;
     updatedAt: string;
   } | null;
 }
@@ -491,17 +500,23 @@ export async function syncConnectedPeopleLocally(
 
       if (matched) {
         const preferredName = conn.partnerUsername?.trim() || matched.name;
+        const nextUpiId = conn.partnerUpiId?.trim() || undefined;
+        const nextUpiQr = conn.partnerUpiQrData?.trim() || undefined;
         const needsUpdate =
           matched.linkedUserId !== conn.partnerUserId ||
           matched.connectionId !== conn.id ||
           (conn.partnerEmail && matched.email !== conn.partnerEmail) ||
           (conn.partnerUsername?.trim() && matched.name !== preferredName) ||
+          matched.upiId !== nextUpiId ||
+          matched.upiQrDataUrl !== nextUpiQr ||
           matched.archived;
         if (needsUpdate) {
           matched = {
             ...matched,
             name: preferredName,
             email: conn.partnerEmail ?? matched.email,
+            upiId: nextUpiId,
+            upiQrDataUrl: nextUpiQr,
             linkedUserId: conn.partnerUserId,
             connectionId: conn.id,
             archived: false,
@@ -514,6 +529,8 @@ export async function syncConnectedPeopleLocally(
           id: `partner-${conn.partnerUserId}`,
           name: inferredName,
           email: conn.partnerEmail ?? undefined,
+          upiId: conn.partnerUpiId?.trim() || undefined,
+          upiQrDataUrl: conn.partnerUpiQrData?.trim() || undefined,
           linkedUserId: conn.partnerUserId,
           connectionId: conn.id,
           note: 'Connected member',
@@ -627,6 +644,9 @@ export async function runIncrementalSync(
             flatmateName: settings.flatmateName,
             theme: settings.theme,
             lastBackupAt: settings.lastBackupAt ?? null,
+            upiId: settings.upiId ?? null,
+            upiQrDataUrl: settings.upiQrDataUrl ?? null,
+            scheduledReminders: settings.scheduledReminders ?? null,
             updatedAt: settings.updatedAt,
           }
         : null,
@@ -738,6 +758,9 @@ export async function runIncrementalSync(
               flatmateName: body.changes.settings.flatmateName,
               theme: body.changes.settings.theme,
               lastBackupAt: body.changes.settings.lastBackupAt ?? undefined,
+              upiId: body.changes.settings.upiId ?? undefined,
+              upiQrDataUrl: body.changes.settings.upiQrDataUrl ?? undefined,
+              scheduledReminders: body.changes.settings.scheduledReminders ?? undefined,
               updatedAt: body.changes.settings.updatedAt,
             });
             pulled += 1;

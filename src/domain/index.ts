@@ -10,3 +10,4 @@ export * from './goals';
 export * from './categoryLimits';
 export * from './importMatch';
 export * from './people';
+export * from './upiLink';

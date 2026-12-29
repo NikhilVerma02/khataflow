@@ -10,6 +10,9 @@ from pydantic import BaseModel, Field, field_validator
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 YM_RE = re.compile(r"^\d{4}-\d{2}$")
+UPI_ID_RE = re.compile(r"^[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9.-]{1,63}$")
+QR_DATA_RE = re.compile(r"^data:image/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$")
+MAX_QR_DATA_LEN = 180_000
 
 
 class AuthCredentials(BaseModel):
@@ -138,12 +141,45 @@ class SyncCardStatementMeta(BaseModel):
     updatedAt: str = Field(..., min_length=1, max_length=40)
 
 
+class ScheduledReminderPrefsPayload(BaseModel):
+    cardDueEnabled: bool = True
+    recurringDueEnabled: bool = True
+    fridaySettleEnabled: bool = False
+
+
 class SyncSettingsPayload(BaseModel):
     monthlyBudgetPaise: Optional[int] = Field(default=None, ge=0)
     flatmateName: str = Field(default="Flatmate", min_length=1, max_length=60)
     theme: Literal["light", "dark", "system"] = "system"
     lastBackupAt: Optional[str] = Field(default=None, max_length=40)
+    upiId: Optional[str] = Field(default=None, max_length=120)
+    upiQrDataUrl: Optional[str] = Field(default=None, max_length=MAX_QR_DATA_LEN)
+    scheduledReminders: Optional[ScheduledReminderPrefsPayload] = None
     updatedAt: str = Field(..., min_length=1, max_length=40)
+
+    @field_validator("upiId")
+    @classmethod
+    def check_settings_upi(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip().lower()
+        if not cleaned:
+            return None
+        if not UPI_ID_RE.match(cleaned):
+            raise ValueError("Enter a valid UPI ID (e.g. name@ybl).")
+        return cleaned
+
+    @field_validator("upiQrDataUrl")
+    @classmethod
+    def check_settings_qr(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            return None
+        if not QR_DATA_RE.match(cleaned):
+            raise ValueError("QR image must be a compressed WebP, PNG, or JPEG data URL.")
+        return cleaned
 
 
 class SyncRecurringExpense(BaseModel):
@@ -185,6 +221,8 @@ class SyncPerson(BaseModel):
     id: str = Field(..., min_length=1, max_length=64)
     name: str = Field(..., min_length=1, max_length=80)
     email: Optional[str] = Field(default=None, max_length=255)
+    upiId: Optional[str] = Field(default=None, max_length=120)
+    upiQrDataUrl: Optional[str] = Field(default=None, max_length=MAX_QR_DATA_LEN)
     linkedUserId: Optional[str] = Field(default=None, max_length=64)
     connectionId: Optional[str] = Field(default=None, max_length=64)
     note: str = Field(default="", max_length=500)
@@ -192,6 +230,30 @@ class SyncPerson(BaseModel):
     createdAt: str = Field(..., min_length=1, max_length=40)
     updatedAt: str = Field(..., min_length=1, max_length=40)
     deletedAt: Optional[str] = Field(default=None, max_length=40)
+
+    @field_validator("upiId")
+    @classmethod
+    def check_person_upi(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip().lower()
+        if not cleaned:
+            return None
+        if not UPI_ID_RE.match(cleaned):
+            raise ValueError("Enter a valid UPI ID (e.g. name@ybl).")
+        return cleaned
+
+    @field_validator("upiQrDataUrl")
+    @classmethod
+    def check_person_qr(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            return None
+        if not QR_DATA_RE.match(cleaned):
+            raise ValueError("QR image must be a compressed WebP, PNG, or JPEG data URL.")
+        return cleaned
 
 
 class SyncBundle(BaseModel):
@@ -248,6 +310,8 @@ class HouseholdConnectionPublic(BaseModel):
     partnerEmail: Optional[str] = None
     partnerUsername: Optional[str] = None
     partnerUserId: Optional[str] = None
+    partnerUpiId: Optional[str] = None
+    partnerUpiQrData: Optional[str] = None
     isInitiator: bool
     createdAt: str
     updatedAt: str

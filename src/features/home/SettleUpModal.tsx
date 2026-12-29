@@ -1,9 +1,16 @@
-import { ArrowRight, X } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { ArrowRight, Copy, ExternalLink, QrCode, X } from 'lucide-react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Button, Chip, Field, Input } from '../../components/ui';
 import { useToast } from '../../components/Toast';
 import { createTransaction, formatUserError } from '../../data';
-import { formatPaise, getTodayLocalDate, parseRupeesToPaise, type PaidBy } from '../../domain';
+import {
+  buildUpiPaymentLink,
+  formatPaise,
+  getTodayLocalDate,
+  isValidUpiId,
+  parseRupeesToPaise,
+  type PaidBy,
+} from '../../domain';
 
 export function SettleUpModal({
   open,
@@ -11,12 +18,16 @@ export function SettleUpModal({
   flatmateName,
   runningBalancePaise,
   splitWithId,
+  upiId,
+  upiQrDataUrl,
 }: {
   open: boolean;
   onClose: () => void;
   flatmateName: string;
   runningBalancePaise: number;
   splitWithId?: string;
+  upiId?: string;
+  upiQrDataUrl?: string;
 }) {
   const { showToast } = useToast();
   const [direction, setDirection] = useState<PaidBy>('flatmate');
@@ -25,6 +36,7 @@ export function SettleUpModal({
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [showQr, setShowQr] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -42,9 +54,44 @@ export function SettleUpModal({
     setDate(getTodayLocalDate());
     setNote('');
     setError('');
+    setShowQr(false);
   }, [open, runningBalancePaise]);
 
+  const parsedPaise = useMemo(() => {
+    try {
+      const p = parseRupeesToPaise(amountText);
+      return p > 0 ? p : 0;
+    } catch {
+      return 0;
+    }
+  }, [amountText]);
+
+  const validPayeeUpi = Boolean(upiId && isValidUpiId(upiId));
+  const upiHref = useMemo(() => {
+    if (direction !== 'me' || !validPayeeUpi || !upiId) return null;
+    try {
+      return buildUpiPaymentLink({
+        upiId,
+        payeeName: flatmateName,
+        amountPaise: parsedPaise > 0 ? parsedPaise : undefined,
+        note: `KhataFlow settlement to ${flatmateName}`,
+      });
+    } catch {
+      return null;
+    }
+  }, [direction, validPayeeUpi, upiId, flatmateName, parsedPaise]);
+
   if (!open) return null;
+
+  const handleCopyUpi = async () => {
+    if (!upiId) return;
+    try {
+      await navigator.clipboard.writeText(upiId);
+      showToast({ message: `Copied ${upiId}`, tone: 'success' });
+    } catch {
+      showToast({ message: `UPI ID: ${upiId}` });
+    }
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -89,6 +136,8 @@ export function SettleUpModal({
     }
   };
 
+  const showPayPanel = direction === 'me' && (validPayeeUpi || Boolean(upiQrDataUrl));
+
   return (
     <div
       role="dialog"
@@ -98,7 +147,7 @@ export function SettleUpModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded-t-3xl sm:rounded-3xl border border-line bg-surface p-6 space-y-5 float-surface animate-enter"
+        className="w-full max-w-md max-h-[92dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-line bg-surface p-6 space-y-5 float-surface animate-enter"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
@@ -163,17 +212,87 @@ export function SettleUpModal({
             </Field>
           </div>
 
-          <Field label="Note (optional)" htmlFor="settle-note">
+          {showPayPanel && (
+            <div className="rounded-2xl border border-accent/35 bg-accent-soft/40 p-3.5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-accent-ink">
+                    Pay {flatmateName} directly
+                  </p>
+                  {upiId && (
+                    <p className="text-xs font-mono text-ink truncate mt-0.5">{upiId}</p>
+                  )}
+                </div>
+                {upiId && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyUpi()}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-line bg-surface px-2.5 min-h-[34px] text-[11px] font-semibold text-ink hover:bg-surface-subtle cursor-pointer"
+                  >
+                    <Copy className="h-3 w-3" />
+                    Copy ID
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {upiHref && (
+                  <a
+                    href={upiHref}
+                    onClick={() => {
+                      if (!note.trim()) setNote('Paid via UPI');
+                    }}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-accent text-accent-contrast px-3 min-h-[42px] text-xs font-semibold hover:bg-accent-hover transition-colors"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    {parsedPaise > 0
+                      ? `Pay ${formatPaise(parsedPaise)} via UPI`
+                      : 'Pay via UPI'}
+                  </a>
+                )}
+                {upiQrDataUrl && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    className="min-h-[42px] text-xs px-3"
+                    onClick={() => setShowQr((v) => !v)}
+                  >
+                    <QrCode className="h-3.5 w-3.5" />
+                    {showQr ? 'Hide QR' : 'Show QR'}
+                  </Button>
+                )}
+              </div>
+
+              {showQr && upiQrDataUrl && (
+                <div className="rounded-2xl bg-white p-3 border border-line max-w-[220px] mx-auto shadow-xs">
+                  <img
+                    src={upiQrDataUrl}
+                    alt={`${flatmateName}'s UPI receive QR code`}
+                    className="w-full h-auto rounded-lg object-contain"
+                  />
+                  <p className="text-[11px] text-center text-slate-700 font-semibold mt-1.5">
+                    Scan in GPay, PhonePe or Paytm
+                  </p>
+                </div>
+              )}
+
+              <p className="text-[10px] text-ink-soft leading-relaxed">
+                After paying directly in your UPI app, tap <strong>I&apos;ve paid — record settlement</strong> below to clear both balances and notify {flatmateName}.
+              </p>
+            </div>
+          )}
+
+          <Field label="Note / UTR ref (optional)" htmlFor="settle-note">
             <Input
               id="settle-note"
-              placeholder="e.g. Paid via PhonePe"
+              placeholder="e.g. Paid via PhonePe / GPay"
               value={note}
               onChange={(e) => setNote(e.target.value)}
             />
           </Field>
 
           <p className="text-[11px] text-ink-soft">
-            Settlements update only the flatmate balance — never your expense or monthly budget.
+            Settlements update only the balance — never your expense or monthly budget.
           </p>
 
           <div className="flex gap-2.5 pt-1">
@@ -181,7 +300,11 @@ export function SettleUpModal({
               Cancel
             </Button>
             <Button type="submit" disabled={saving} className="flex-1">
-              {saving ? 'Saving…' : 'Record settlement'}
+              {saving
+                ? 'Saving…'
+                : showPayPanel
+                  ? "I've paid — record"
+                  : 'Record settlement'}
             </Button>
           </div>
         </form>

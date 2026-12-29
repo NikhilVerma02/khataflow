@@ -30,6 +30,36 @@ export default defineConfig({
         orientation: 'portrait-primary',
         start_url: './',
         scope: './',
+        shortcuts: [
+          {
+            name: 'Add expense',
+            short_name: 'Add',
+            description: 'Log an expense or split in under 10 seconds',
+            url: './#/add',
+            icons: [{ src: 'pwa-192x192.png', sizes: '192x192' }],
+          },
+          {
+            name: 'Settle up',
+            short_name: 'Settle',
+            description: 'Pay friends via UPI or record a settlement',
+            url: './#/people',
+            icons: [{ src: 'pwa-192x192.png', sizes: '192x192' }],
+          },
+          {
+            name: 'Scan screenshot',
+            short_name: 'Scan',
+            description: 'Turn a payment screenshot into an expense draft',
+            url: './#/add?shared=screenshot',
+            icons: [{ src: 'pwa-192x192.png', sizes: '192x192' }],
+          },
+          {
+            name: 'Summary',
+            short_name: 'Summary',
+            description: 'View monthly spend and card billing statements',
+            url: './#/summary',
+            icons: [{ src: 'pwa-192x192.png', sizes: '192x192' }],
+          },
+        ],
         share_target: {
           action: './share-target',
           method: 'POST',

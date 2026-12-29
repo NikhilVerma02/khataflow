@@ -25,6 +25,7 @@ import { checkBackendHealth } from '../llm/llmClient';
 import { loadLLMConfig, saveLLMConfig, type LLMConfig } from '../llm/llmConfig';
 import { RecurringSettingsCard } from './RecurringSettingsCard';
 import { SavingsGoalsCard } from './SavingsGoalsCard';
+import { UpiReceiveCard } from './UpiReceiveCard';
 import { ReminderSettingsCard } from '../reminders/ReminderSettingsCard';
 import { SyncSettingsCard } from '../sync/SyncSettingsCard';
 import {
@@ -820,8 +821,11 @@ export function SettingsPage() {
         </div>
       </Card>
 
+      {/* Receive UPI ID & QR (shared privately with connected friends for 1-tap Pay) */}
+      <UpiReceiveCard settings={data.data?.settings} />
+
       {/* Split Reminders & Browser Notifications */}
-      <ReminderSettingsCard />
+      <ReminderSettingsCard settings={data.data?.settings} />
 
       {/* Optional Cloud Sync & Multi-User Account (Phase 6) */}
       <SyncSettingsCard />

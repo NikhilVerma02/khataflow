@@ -11,15 +11,17 @@ Security & privacy guarantees:
 
 from __future__ import annotations
 
+import calendar
+import hmac
 import json
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 
 from fastapi import APIRouter, Cookie, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, delete, select
+from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.orm import Session
 
 from .auth import (
@@ -31,7 +33,14 @@ from .auth import (
 )
 from .config import ServerSettings
 from .database import get_db_session
-from .models import PushSubscription, User, UserSession
+from .models import (
+    HouseholdConnection,
+    PushSubscription,
+    SyncedPaymentSource,
+    SyncedRecurringExpense,
+    User,
+    UserSession,
+)
 
 logger = logging.getLogger("khataflow.push")
 
@@ -58,6 +67,57 @@ class PushSubscribePayload(BaseModel):
 
 class PushUnsubscribePayload(BaseModel):
     endpoint: str = Field(..., min_length=12, max_length=2000)
+
+
+class ScheduledPushRequest(BaseModel):
+    """Optional date override (YYYY-MM-DD, IST) for deterministic tests."""
+
+    today: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _today_ist() -> date:
+    ist = timezone(timedelta(hours=5, minutes=30))
+    return datetime.now(ist).date()
+
+
+def _next_due_date_for_day(today: date, due_day: int) -> date:
+    """Returns the next occurrence (>= today) of a card's monthly due day (clamped for short months)."""
+    last_this_month = calendar.monthrange(today.year, today.month)[1]
+    candidate = date(today.year, today.month, min(max(1, due_day), last_this_month))
+    if candidate >= today:
+        return candidate
+    if today.month == 12:
+        ny, nm = today.year + 1, 1
+    else:
+        ny, nm = today.year, today.month + 1
+    last_next = calendar.monthrange(ny, nm)[1]
+    return date(ny, nm, min(max(1, due_day), last_next))
+
+
+def _format_rupees(paise: int) -> str:
+    rupees = paise / 100
+    return f"₹{int(rupees):,}" if paise % 100 == 0 else f"₹{rupees:,.2f}"
+
+
+def _parse_reminder_prefs(raw: Optional[str]) -> dict[str, bool]:
+    defaults = {
+        "cardDueEnabled": True,
+        "recurringDueEnabled": True,
+        "fridaySettleEnabled": False,
+    }
+    if not raw:
+        return defaults
+    try:
+        parsed = json.loads(raw)
+        if not isinstance(parsed, dict):
+            return defaults
+        return {
+            "cardDueEnabled": bool(parsed.get("cardDueEnabled", True)),
+            "recurringDueEnabled": bool(parsed.get("recurringDueEnabled", True)),
+            "fridaySettleEnabled": bool(parsed.get("fridaySettleEnabled", False)),
+        }
+    except Exception:
+        return defaults
 
 
 def _default_webpush_sender(
@@ -265,5 +325,178 @@ def build_push_router(
             sender=sender,
         )
         return {"sent": sent, "configured": True}
+
+    @router.post("/run-scheduled")
+    def run_scheduled_pushes(
+        payload: Optional[ScheduledPushRequest] = None,
+        x_cron_secret: Optional[str] = Header(default=None, alias="X-Cron-Secret"),
+        db: Session = Depends(db_dep),
+    ) -> dict[str, Any]:
+        """Daily cron endpoint (invoked by GitHub Actions at 09:00 IST).
+
+        - Strictly authenticated via X-Cron-Secret (`hmac.compare_digest`).
+        - Strictly idempotent per user per local date (`last_scheduled_push_date`).
+        - Sends credit card due alerts (3d/0d), recurring bills (1d/0d), and optional Friday settle nudge.
+        """
+        if not settings.cron_secret:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "cron_unconfigured", "message": "CRON_SECRET is not configured."},
+            )
+        if not x_cron_secret or not hmac.compare_digest(
+            x_cron_secret.encode("utf-8"), settings.cron_secret.encode("utf-8")
+        ):
+            raise HTTPException(
+                status_code=401,
+                detail={"code": "unauthorized", "message": "Invalid cron secret."},
+            )
+
+        today = (
+            date.fromisoformat(payload.today)
+            if payload and payload.today
+            else _today_ist()
+        )
+        today_str = today.isoformat()
+        tomorrow_str = (today + timedelta(days=1)).isoformat()
+
+        subscribed_user_ids = list(
+            db.execute(select(PushSubscription.user_id).distinct()).scalars().all()
+        )
+        users_checked = 0
+        notifications_sent = 0
+        skipped_already_sent = 0
+
+        for uid in subscribed_user_ids:
+            user = db.execute(select(User).where(User.id == uid)).scalar_one_or_none()
+            if not user:
+                continue
+            users_checked += 1
+            if user.last_scheduled_push_date == today_str:
+                skipped_already_sent += 1
+                continue
+
+            prefs = _parse_reminder_prefs(user.reminder_prefs_json)
+            alerts: list[tuple[str, str, str, str]] = []
+
+            if prefs["cardDueEnabled"]:
+                cards = (
+                    db.execute(
+                        select(SyncedPaymentSource).where(
+                            and_(
+                                SyncedPaymentSource.user_id == user.id,
+                                SyncedPaymentSource.type == "credit_card",
+                                SyncedPaymentSource.archived.is_(False),
+                                SyncedPaymentSource.deleted_at.is_(None),
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                for card in cards:
+                    if not card.due_day:
+                        continue
+                    due = _next_due_date_for_day(today, card.due_day)
+                    days_left = (due - today).days
+                    if days_left == 0:
+                        alerts.append(
+                            (
+                                f"{card.name} bill due today",
+                                "Open KhataFlow to check your statement total before paying.",
+                                "./#/summary",
+                                f"card-due-{card.id}-{today_str}",
+                            )
+                        )
+                    elif days_left == 3:
+                        alerts.append(
+                            (
+                                f"{card.name} bill due in 3 days",
+                                f"Due on {due.strftime('%d %b %Y')}. Check your card summary.",
+                                "./#/summary",
+                                f"card-due3-{card.id}-{today_str}",
+                            )
+                        )
+
+            if prefs["recurringDueEnabled"]:
+                rules = (
+                    db.execute(
+                        select(SyncedRecurringExpense).where(
+                            and_(
+                                SyncedRecurringExpense.user_id == user.id,
+                                SyncedRecurringExpense.active.is_(True),
+                                SyncedRecurringExpense.deleted_at.is_(None),
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                for rule in rules:
+                    if rule.next_due_date == today_str:
+                        alerts.append(
+                            (
+                                f"{rule.name} due today",
+                                f"{_format_rupees(rule.amount_paise)} at {rule.merchant}. Tap to log it.",
+                                "./#/settings",
+                                f"rec-due-{rule.id}-{today_str}",
+                            )
+                        )
+                    elif rule.next_due_date == tomorrow_str:
+                        alerts.append(
+                            (
+                                f"{rule.name} due tomorrow",
+                                f"{_format_rupees(rule.amount_paise)} at {rule.merchant}.",
+                                "./#/settings",
+                                f"rec-due1-{rule.id}-{today_str}",
+                            )
+                        )
+
+            if prefs["fridaySettleEnabled"] and today.weekday() == 4:
+                has_conn = (
+                    db.execute(
+                        select(HouseholdConnection.id).where(
+                            and_(
+                                HouseholdConnection.status == "accepted",
+                                or_(
+                                    HouseholdConnection.user_a_id == user.id,
+                                    HouseholdConnection.user_b_id == user.id,
+                                ),
+                            )
+                        )
+                    ).first()
+                    is not None
+                )
+                if has_conn:
+                    alerts.append(
+                        (
+                            "Friday settle-up reminder",
+                            "Quick check — see if you or your friends have splits to settle this weekend.",
+                            "./#/people",
+                            f"friday-settle-{today_str}",
+                        )
+                    )
+
+            for title, body, url, tag in alerts:
+                notifications_sent += send_push_to_user(
+                    session_factory=session_factory,
+                    settings=settings,
+                    user_id=user.id,
+                    title=title,
+                    body=body,
+                    url=url,
+                    tag=tag,
+                    sender=sender,
+                )
+
+            user.last_scheduled_push_date = today_str
+            db.commit()
+
+        return {
+            "ok": True,
+            "date": today_str,
+            "usersChecked": users_checked,
+            "skippedAlreadySent": skipped_already_sent,
+            "notificationsSent": notifications_sent,
+        }
 
     return router

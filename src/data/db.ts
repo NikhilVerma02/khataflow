@@ -73,6 +73,11 @@ export class ExpenseTrackerDB extends Dexie {
     this.version(4).stores({
       people: 'id, archived, updatedAt, deletedAt',
     });
+    // Version 5: additive schema bump for optional receive UPI ID / QR & scheduled reminder prefs
+    // (no index change needed; existing v1-v4 records remain completely untouched)
+    this.version(5).stores({
+      people: 'id, archived, updatedAt, deletedAt',
+    });
   }
 }
 
