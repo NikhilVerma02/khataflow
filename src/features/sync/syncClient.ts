@@ -367,6 +367,47 @@ export async function authLogoutAll(serverUrl: string, csrfToken?: string): Prom
   }
 }
 
+export interface ActiveSessionDevice {
+  id: string;
+  deviceLabel: string;
+  createdAt: string;
+  lastUsedAt: string;
+  expiresAt: string;
+  isCurrent: boolean;
+}
+
+export async function listActiveSessions(serverUrl: string): Promise<ActiveSessionDevice[]> {
+  const res = await fetchWithTimeout(
+    `${baseUrl(serverUrl)}/api/auth/sessions`,
+    {
+      credentials: 'include',
+      headers: buildAuthHeaders(),
+    },
+    15_000,
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+  const data = (await res.json()) as { sessions?: ActiveSessionDevice[] };
+  return data.sessions ?? [];
+}
+
+export async function revokeActiveSession(
+  serverUrl: string,
+  sessionId: string,
+  csrfToken?: string,
+): Promise<void> {
+  const token = csrfToken || readCsrfCookie() || '';
+  const res = await fetchWithTimeout(
+    `${baseUrl(serverUrl)}/api/auth/sessions/${encodeURIComponent(sessionId)}`,
+    {
+      method: 'DELETE',
+      headers: buildAuthHeaders({ 'X-CSRF-Token': token }),
+      credentials: 'include',
+    },
+    15_000,
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+}
+
 export async function deleteServerAccount(serverUrl: string, csrfToken?: string): Promise<void> {
   const token = csrfToken || readCsrfCookie() || '';
   const res = await fetch(`${baseUrl(serverUrl)}/api/auth/account`, {

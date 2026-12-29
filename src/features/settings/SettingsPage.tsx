@@ -27,6 +27,7 @@ import { RecurringSettingsCard } from './RecurringSettingsCard';
 import { SavingsGoalsCard } from './SavingsGoalsCard';
 import { UpiReceiveCard } from './UpiReceiveCard';
 import { ReminderSettingsCard } from '../reminders/ReminderSettingsCard';
+import { SecuritySettingsCard } from '../security/SecuritySettingsCard';
 import { SyncSettingsCard } from '../sync/SyncSettingsCard';
 import {
   createBackupPayload,
@@ -829,6 +830,9 @@ export function SettingsPage() {
 
       {/* Optional Cloud Sync & Multi-User Account (Phase 6) */}
       <SyncSettingsCard />
+
+      {/* Phase 14 Security: Encrypted .kfbak backups, PIN app lock & active devices */}
+      <SecuritySettingsCard />
 
       {/* Data, Backup & Restore */}
       <Card className="space-y-5">

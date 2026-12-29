@@ -80,6 +80,35 @@ def _ensure_utc(dt: datetime) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
+def _describe_device(user_agent: Optional[str]) -> str:
+    ua = (user_agent or "").lower()
+    browser = (
+        "Edge"
+        if "edg/" in ua
+        else "Chrome"
+        if "chrome" in ua
+        else "Firefox"
+        if "firefox" in ua
+        else "Safari"
+        if "safari" in ua
+        else "Browser"
+    )
+    os_name = (
+        "Android"
+        if "android" in ua
+        else "iPhone/iPad"
+        if ("iphone" in ua or "ipad" in ua)
+        else "Windows"
+        if "windows" in ua
+        else "macOS"
+        if "mac os" in ua
+        else "Linux"
+        if "linux" in ua
+        else "Device"
+    )
+    return f"{browser} on {os_name}"
+
+
 def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
     router = APIRouter()
     auth_limiter = SlidingWindowRateLimiter(max_requests=settings.auth_rate_limit_rpm, window_seconds=60.0)
@@ -144,7 +173,12 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
             )
         return current
 
-    def create_session_response(user: User, response: Response, db: Session) -> UserPublic:
+    def create_session_response(
+        user: User,
+        response: Response,
+        db: Session,
+        user_agent: Optional[str] = None,
+    ) -> UserPublic:
         raw_token = generate_session_token()
         csrf_token = generate_csrf_token()
         sess = UserSession(
@@ -152,6 +186,8 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
             user_id=user.id,
             token_hash=hash_session_token(raw_token),
             csrf_token=csrf_token,
+            device_label=_describe_device(user_agent),
+            last_used_at=_iso_now(),
             expires_at=session_expiry(settings.session_days),
         )
         db.add(sess)
@@ -381,7 +417,7 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
         )
         db.add(user)
         db.commit()
-        return create_session_response(user, response, db)
+        return create_session_response(user, response, db, request.headers.get("user-agent"))
 
     @router.post("/api/auth/login", response_model=UserPublic)
     def login(
@@ -405,7 +441,7 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
                 status_code=401,
                 detail={"code": "invalid_credentials", "message": "Invalid username/email or password."},
             )
-        return create_session_response(user, response, db)
+        return create_session_response(user, response, db, request.headers.get("user-agent"))
 
     @router.post("/api/auth/logout")
     def logout(
@@ -442,6 +478,54 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
             samesite=settings.cookie_samesite,
         )
         return {"ok": True, "revokedSessions": res_sess.rowcount or 0}
+
+    @router.get("/api/auth/sessions")
+    def list_sessions(
+        current: tuple[User, UserSession] = Depends(get_current_session),
+        db: Session = Depends(db_dep),
+    ) -> dict[str, Any]:
+        user, current_sess = current
+        now = datetime.now(timezone.utc)
+        rows = (
+            db.execute(select(UserSession).where(UserSession.user_id == user.id))
+            .scalars()
+            .all()
+        )
+        sessions = [
+            {
+                "id": r.id,
+                "deviceLabel": r.device_label or "Unknown device",
+                "createdAt": _ensure_utc(r.created_at).isoformat().replace("+00:00", "Z"),
+                "lastUsedAt": r.last_used_at or _ensure_utc(r.created_at).isoformat().replace("+00:00", "Z"),
+                "expiresAt": _ensure_utc(r.expires_at).isoformat().replace("+00:00", "Z"),
+                "isCurrent": r.id == current_sess.id,
+            }
+            for r in rows
+            if _ensure_utc(r.expires_at) > now
+        ]
+        sessions.sort(key=lambda s: (not s["isCurrent"], s["lastUsedAt"]), reverse=False)
+        return {"sessions": sessions}
+
+    @router.delete("/api/auth/sessions/{session_id}")
+    def revoke_session(
+        session_id: str,
+        current: tuple[User, UserSession] = Depends(require_csrf),
+        db: Session = Depends(db_dep),
+    ) -> dict[str, bool]:
+        user, _sess = current
+        target = db.execute(
+            select(UserSession).where(
+                and_(UserSession.id == session_id, UserSession.user_id == user.id)
+            )
+        ).scalar_one_or_none()
+        if not target:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "not_found", "message": "Session not found."},
+            )
+        db.delete(target)
+        db.commit()
+        return {"ok": True}
 
     @router.get("/api/auth/me", response_model=UserPublic)
     def me(current: tuple[User, UserSession] = Depends(get_current_session)) -> UserPublic:

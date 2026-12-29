@@ -10,10 +10,13 @@ import { AdminPage } from './features/admin/AdminPage';
 import { AuthProvider, useAuth } from './features/auth/AuthContext';
 import { LoginPage } from './features/auth/LoginPage';
 import { HistoryPage } from './features/history/HistoryPage';
+import { GroupsPage } from './features/groups/GroupsPage';
 import { HomePage } from './features/home/HomePage';
 import { PeoplePage } from './features/people/PeoplePage';
+import { AppLockGuard } from './features/security/AppLockGuard';
 import { SettingsPage } from './features/settings/SettingsPage';
 import { SummaryPage } from './features/summary/SummaryPage';
+import { ToolsPage } from './features/tools/ToolsPage';
 
 function AppRoutes() {
   const { status, bootError, retrySessionCheck, openLoginPage, continueOffline } = useAuth();
@@ -85,19 +88,23 @@ function AppRoutes() {
   }
 
   return (
-    <AppShell>
-      <Routes>
-        <Route path="/" element={<HomePage />} />
-        <Route path="/add" element={<AddTransactionPage />} />
-        <Route path="/edit/:id" element={<AddTransactionPage />} />
-        <Route path="/history" element={<HistoryPage />} />
-        <Route path="/people" element={<PeoplePage />} />
-        <Route path="/summary" element={<SummaryPage />} />
-        <Route path="/settings" element={<SettingsPage />} />
-        <Route path="/admin" element={<AdminPage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-    </AppShell>
+    <AppLockGuard>
+      <AppShell>
+        <Routes>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/add" element={<AddTransactionPage />} />
+          <Route path="/edit/:id" element={<AddTransactionPage />} />
+          <Route path="/history" element={<HistoryPage />} />
+          <Route path="/people" element={<PeoplePage />} />
+          <Route path="/groups" element={<GroupsPage />} />
+          <Route path="/tools" element={<ToolsPage />} />
+          <Route path="/summary" element={<SummaryPage />} />
+          <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/admin" element={<AdminPage />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </AppShell>
+    </AppLockGuard>
   );
 }
 

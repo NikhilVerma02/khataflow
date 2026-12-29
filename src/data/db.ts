@@ -3,15 +3,21 @@ import {
   DEFAULT_PERSON_ID,
   type CardStatementMeta,
   type Category,
+  type EmiPlan,
+  type Group,
+  type GroupEntry,
   type PaidBy,
   type PaymentApp,
   type PaymentSource,
   type Person,
+  type ReceiptAttachment,
   type RecurringExpense,
   type SavingsGoal,
   type Settings,
+  type SplitActivityItem,
   type SplitMode,
   type Transaction,
+  type WishlistCooldown,
 } from '../domain';
 import {
   DEFAULT_CATEGORIES,
@@ -49,6 +55,12 @@ export class ExpenseTrackerDB extends Dexie {
   recurringExpenses!: Table<RecurringExpense, string>;
   savingsGoals!: Table<SavingsGoal, string>;
   people!: Table<Person, string>;
+  groups!: Table<Group, string>;
+  groupEntries!: Table<GroupEntry, string>;
+  receiptAttachments!: Table<ReceiptAttachment, string>;
+  splitActivity!: Table<SplitActivityItem, string>;
+  emiPlans!: Table<EmiPlan, string>;
+  wishlistCooldowns!: Table<WishlistCooldown, string>;
 
   constructor(name = 'expense-tracker-db') {
     super(name);
@@ -77,6 +89,15 @@ export class ExpenseTrackerDB extends Dexie {
     // (no index change needed; existing v1-v4 records remain completely untouched)
     this.version(5).stores({
       people: 'id, archived, updatedAt, deletedAt',
+    });
+    // Version 6: additive Phase 11 & 13 tables (groups, entries, receipts, activity, EMI, cooldowns)
+    this.version(6).stores({
+      groups: 'id, archived, updatedAt, deletedAt',
+      groupEntries: 'id, groupId, date, paidByMemberId, updatedAt, deletedAt',
+      receiptAttachments: 'id, targetId, createdAt',
+      splitActivity: 'id, targetId, createdAt',
+      emiPlans: 'id, active, updatedAt, deletedAt',
+      wishlistCooldowns: 'id, status, unlockAt, updatedAt, deletedAt',
     });
   }
 }

@@ -102,6 +102,14 @@ def ensure_admin_user(session_factory, username: str, password: str) -> None:
             if "upi_qr_data" not in p_cols:
                 db.execute(text("ALTER TABLE people ADD COLUMN upi_qr_data TEXT"))
                 db.commit()
+        if inspect(bind).has_table("user_sessions"):
+            s_cols = {c["name"] for c in inspect(bind).get_columns("user_sessions")}
+            if "device_label" not in s_cols:
+                db.execute(text("ALTER TABLE user_sessions ADD COLUMN device_label VARCHAR(120)"))
+                db.commit()
+            if "last_used_at" not in s_cols:
+                db.execute(text("ALTER TABLE user_sessions ADD COLUMN last_used_at VARCHAR(40)"))
+                db.commit()
 
         existing = db.execute(select(User).where(User.email == clean_user)).scalar_one_or_none()
         now = datetime.now(timezone.utc)

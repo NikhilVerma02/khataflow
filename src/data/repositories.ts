@@ -91,6 +91,14 @@ export async function updateSettings(
       patch.scheduledReminders !== undefined
         ? patch.scheduledReminders
         : current.scheduledReminders,
+    budgetCycleStartDay:
+      patch.budgetCycleStartDay !== undefined
+        ? patch.budgetCycleStartDay
+        : current.budgetCycleStartDay,
+    reserveUpcomingBills:
+      patch.reserveUpcomingBills !== undefined
+        ? patch.reserveUpcomingBills
+        : current.reserveUpcomingBills,
   });
   const next: StoredSettings = {
     ...current,
@@ -135,6 +143,9 @@ export async function createPaymentSource(
     type: parsed.type,
     statementDay: parsed.type === 'credit_card' ? parsed.statementDay : undefined,
     dueDay: parsed.type === 'credit_card' ? parsed.dueDay : undefined,
+    openingBalancePaise: parsed.openingBalancePaise,
+    creditLimitPaise: parsed.type === 'credit_card' ? parsed.creditLimitPaise : undefined,
+    annualFeeWaiverPaise: parsed.type === 'credit_card' ? parsed.annualFeeWaiverPaise : undefined,
     archived: false,
     createdAt: timestamp,
     updatedAt: timestamp,
@@ -160,6 +171,22 @@ export async function updatePaymentSource(
     type: parsed.type,
     statementDay: parsed.type === 'credit_card' ? parsed.statementDay : undefined,
     dueDay: parsed.type === 'credit_card' ? parsed.dueDay : undefined,
+    openingBalancePaise:
+      parsed.openingBalancePaise !== undefined
+        ? parsed.openingBalancePaise
+        : existing.openingBalancePaise,
+    creditLimitPaise:
+      parsed.type === 'credit_card'
+        ? parsed.creditLimitPaise !== undefined
+          ? parsed.creditLimitPaise
+          : existing.creditLimitPaise
+        : undefined,
+    annualFeeWaiverPaise:
+      parsed.type === 'credit_card'
+        ? parsed.annualFeeWaiverPaise !== undefined
+          ? parsed.annualFeeWaiverPaise
+          : existing.annualFeeWaiverPaise
+        : undefined,
     updatedAt: nowISO(),
   };
   await database.paymentSources.put(updated);
@@ -411,6 +438,13 @@ export async function createTransaction(
       parsed.paidBy === 'flatmate'
         ? parsed.splitWithId || undefined
         : undefined,
+    paysStatementSourceId: parsed.paysStatementSourceId || undefined,
+    paysStatementMonth: parsed.paysStatementMonth || undefined,
+    originalCurrency: parsed.originalCurrency || undefined,
+    originalAmountMinor: parsed.originalAmountMinor,
+    fxRateNote: parsed.fxRateNote || undefined,
+    tags: parsed.tags && parsed.tags.length > 0 ? parsed.tags : undefined,
+    reimbursementStatus: parsed.reimbursementStatus,
     note: parsed.note,
     createdAt: timestamp,
     updatedAt: timestamp,
@@ -460,6 +494,13 @@ export async function updateTransaction(
       parsed.paidBy === 'flatmate'
         ? parsed.splitWithId || undefined
         : undefined,
+    paysStatementSourceId: parsed.paysStatementSourceId || undefined,
+    paysStatementMonth: parsed.paysStatementMonth || undefined,
+    originalCurrency: parsed.originalCurrency || undefined,
+    originalAmountMinor: parsed.originalAmountMinor,
+    fxRateNote: parsed.fxRateNote || undefined,
+    tags: parsed.tags && parsed.tags.length > 0 ? parsed.tags : undefined,
+    reimbursementStatus: parsed.reimbursementStatus,
     note: parsed.note,
     updatedAt: timestamp,
   };

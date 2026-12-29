@@ -24,7 +24,9 @@ import { addReminder, loadReminderPrefs } from '../reminders/remindersStore';
 import { shareOrCopyText } from '../summary/shareSummary';
 import { requestQuickAddDraft } from '../llm/llmClient';
 import { loadLLMConfig } from '../llm/llmConfig';
+import { ItemizedSplitModal } from '../llm/ItemizedSplitModal';
 import { ScreenshotModal } from '../llm/ScreenshotModal';
+import { VoiceMicButton } from '../llm/VoiceMicButton';
 import {
   createTransaction,
   formatUserError,
@@ -118,6 +120,7 @@ export function AddTransactionPage() {
   const [appliedMemoryFor, setAppliedMemoryFor] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [itemizedOpen, setItemizedOpen] = useState(false);
 
   // Quick Add (Phase 5 optional LLM — fills form draft only, never auto-saves)
   const llmConfig = useMemo(() => loadLLMConfig(), []);
@@ -569,14 +572,23 @@ export function AddTransactionPage() {
                   <Sparkles className="h-3.5 w-3.5" />
                   Quick add (AI draft — you confirm before saving)
                 </p>
-                <button
-                  type="button"
-                  onClick={() => setScreenshotOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-surface-subtle px-2.5 py-1.5 text-xs font-semibold text-ink hover:border-line-strong border border-line cursor-pointer"
-                >
-                  <Camera className="h-3.5 w-3.5" />
-                  Screenshot
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setItemizedOpen(true)}
+                    className="inline-flex items-center gap-1 rounded-xl bg-surface-subtle px-2.5 py-1.5 text-xs font-semibold text-ink hover:border-line-strong border border-line cursor-pointer"
+                  >
+                    Itemized split
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScreenshotOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-surface-subtle px-2.5 py-1.5 text-xs font-semibold text-ink hover:border-line-strong border border-line cursor-pointer"
+                  >
+                    <Camera className="h-3.5 w-3.5" />
+                    Screenshot
+                  </button>
+                </div>
               </div>
               <div className="flex gap-2">
                 <Input
@@ -589,6 +601,12 @@ export function AddTransactionPage() {
                       e.preventDefault();
                       void handleQuickAdd();
                     }
+                  }}
+                />
+                <VoiceMicButton
+                  onTranscript={(spoken) => {
+                    setQuickText(spoken);
+                    void handleQuickAdd(spoken);
                   }}
                 />
                 <Button
@@ -1088,6 +1106,26 @@ export function AddTransactionPage() {
         onUseText={(masked) => {
           setQuickText(masked);
           void handleQuickAdd(masked);
+        }}
+      />
+
+      <ItemizedSplitModal
+        open={itemizedOpen}
+        onClose={() => setItemizedOpen(false)}
+        partnerName={flatmateName}
+        onApply={({ grandTotalPaise, sharedPaise, note: itemizedNote }) => {
+          setType('expense');
+          setPaidBy('me');
+          setAmountText((grandTotalPaise / 100).toFixed(2).replace(/\.00$/, ''));
+          if (sharedPaise > 0) {
+            setSplitMode('partial');
+            setSharedText((sharedPaise / 100).toFixed(2).replace(/\.00$/, ''));
+          } else {
+            setSplitMode('only_mine');
+            setSharedText('');
+          }
+          setNote(itemizedNote);
+          showToast({ message: 'Itemized split applied to form!', tone: 'success' });
         }}
       />
     </div>

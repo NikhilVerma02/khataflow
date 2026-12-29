@@ -30,6 +30,12 @@ export interface PaymentSource {
   statementDay?: number;
   /** Payment due day of month (1-31). Required for credit_card. */
   dueDay?: number;
+  /** Optional opening balance for bank/cash accounts in integer paise (Phase 10). */
+  openingBalancePaise?: Paise;
+  /** Optional credit limit for credit cards in integer paise (Phase 10). */
+  creditLimitPaise?: Paise;
+  /** Optional annual spend target for fee waiver in integer paise (Phase 10). */
+  annualFeeWaiverPaise?: Paise;
   archived: boolean;
   createdAt: string;
   updatedAt: string;
@@ -81,6 +87,16 @@ export interface Transaction {
   refundOf?: string;
   /** Optional ID of the person this split or settlement is with (from People list). */
   splitWithId?: string;
+  /** For type='transfer': links a credit card bill payment to a specific statement (Phase 10). */
+  paysStatementSourceId?: string;
+  paysStatementMonth?: YearMonth;
+  /** Optional original foreign currency snapshot locked at purchase time (Phase 10). */
+  originalCurrency?: string;
+  originalAmountMinor?: number;
+  fxRateNote?: string;
+  /** Optional tax / reimbursement tags (Phase 13: Work Claim, HRA, 80C, 80D, Medical). */
+  tags?: string[];
+  reimbursementStatus?: ReimbursementStatus;
   note: string;
   /** True when this shared entry was created by a linked flatmate (read-only on my device). */
   sharedFromPartner?: boolean;
@@ -97,8 +113,12 @@ export interface CardStatementMeta {
   sourceId: string;
   statementMonth: YearMonth;
   dueDate: LocalDate;
+  paidAt?: string;
+  minDuePaise?: Paise;
   updatedAt: string;
 }
+
+export type ReimbursementStatus = 'pending' | 'submitted' | 'reimbursed';
 
 export interface ScheduledReminderPrefs {
   cardDueEnabled: boolean;
@@ -116,6 +136,10 @@ export interface Settings {
   upiQrDataUrl?: string;
   /** Preferences for daily scheduled Web Push reminders. */
   scheduledReminders?: ScheduledReminderPrefs;
+  /** Salary cycle start day of month (1–28). Defaults to 1 (calendar month) (Phase 10). */
+  budgetCycleStartDay?: number;
+  /** When true, subtracts upcoming due recurring bills from safe-to-spend (Phase 10). */
+  reserveUpcomingBills?: boolean;
 }
 
 export type RecurringFrequency = 'monthly' | 'weekly' | 'yearly';
@@ -179,6 +203,99 @@ export interface Person {
   connectionId?: string;
   note: string;
   archived: boolean;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt?: string;
+}
+
+// --- Phase 11: Groups, N-way Splits, Receipts & Activity ---
+
+export type GroupSplitMode = 'equal' | 'exact' | 'percent' | 'shares' | 'away_days';
+
+export interface GroupMember {
+  id: string;
+  name: string;
+  email?: string;
+  linkedUserId?: string;
+}
+
+export interface Group {
+  id: string;
+  name: string;
+  description: string;
+  members: GroupMember[];
+  archived: boolean;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt?: string;
+}
+
+export interface GroupAllocation {
+  memberId: string;
+  amountPaise: Paise;
+}
+
+export interface GroupEntry {
+  id: string;
+  groupId: string;
+  type: 'expense' | 'settlement';
+  date: LocalDate;
+  title: string;
+  amountPaise: Paise;
+  paidByMemberId: string;
+  splitMode: GroupSplitMode;
+  allocations: GroupAllocation[];
+  confirmations?: Record<string, 'confirmed' | 'disputed'>;
+  note: string;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt?: string;
+}
+
+export interface SplitActivityItem {
+  id: string;
+  targetId: string;
+  authorName: string;
+  kind: 'comment' | 'edit' | 'status';
+  message: string;
+  createdAt: string;
+}
+
+export interface ReceiptAttachment {
+  id: string;
+  targetId: string;
+  dataUrl: string;
+  mimeType: string;
+  createdAt: string;
+}
+
+// --- Phase 13: Real-Life Power Tools ---
+
+export interface EmiPlan {
+  id: string;
+  name: string;
+  principalPaise: Paise;
+  annualInterestBps: number;
+  tenureMonths: number;
+  paidMonths: number;
+  processingFeePaise: Paise;
+  gstOnInterestBps: number;
+  noCostDiscountPaise: Paise;
+  startDate: LocalDate;
+  sourceId?: string;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt?: string;
+}
+
+export interface WishlistCooldown {
+  id: string;
+  name: string;
+  pricePaise: Paise;
+  unlockAt: string;
+  status: 'cooling' | 'bought' | 'skipped';
+  note: string;
   createdAt: string;
   updatedAt: string;
   deletedAt?: string;

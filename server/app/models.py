@@ -52,6 +52,8 @@ class UserSession(Base):
     )
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
     csrf_token: Mapped[str] = mapped_column(String(64), nullable=False)
+    device_label: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    last_used_at: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
@@ -293,3 +295,40 @@ class PushSubscription(Base):
     user_agent: Mapped[str] = mapped_column(String(255), default="", nullable=False)
     created_at: Mapped[str] = mapped_column(String(40), nullable=False)
     updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
+
+
+class SyncedGroup(Base):
+    __tablename__ = "groups"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    members_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    archived: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[str] = mapped_column(String(40), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
+    deleted_at: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
+
+
+class SyncedGroupEntry(Base):
+    __tablename__ = "group_entries"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    group_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    type: Mapped[str] = mapped_column(String(20), nullable=False)
+    date: Mapped[str] = mapped_column(String(10), nullable=False)
+    title: Mapped[str] = mapped_column(String(120), nullable=False)
+    amount_paise: Mapped[int] = mapped_column(Integer, nullable=False)
+    paid_by_member_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    split_mode: Mapped[str] = mapped_column(String(20), nullable=False)
+    allocations_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    note: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at: Mapped[str] = mapped_column(String(40), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
+    deleted_at: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)

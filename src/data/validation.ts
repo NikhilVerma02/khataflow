@@ -50,6 +50,9 @@ export const paymentSourceInputSchema = z
     type: paymentSourceTypeSchema,
     statementDay: z.number().int().min(1).max(31).optional(),
     dueDay: z.number().int().min(1).max(31).optional(),
+    openingBalancePaise: z.number().int().safe().optional(),
+    creditLimitPaise: paisePositiveSchema.optional(),
+    annualFeeWaiverPaise: paisePositiveSchema.optional(),
   })
   .superRefine((data, ctx) => {
     if (data.type === 'credit_card') {
@@ -117,6 +120,8 @@ export const settingsInputSchema = z.object({
     .refine((v) => !v || QR_DATA_RE.test(v), 'Invalid QR image format.')
     .optional(),
   scheduledReminders: scheduledReminderPrefsSchema.optional(),
+  budgetCycleStartDay: z.number().int().min(1).max(28).optional(),
+  reserveUpcomingBills: z.boolean().optional(),
 });
 
 export const transactionInputSchema = z
@@ -134,6 +139,13 @@ export const transactionInputSchema = z
     statementOverride: yearMonthSchema.optional(),
     refundOf: z.string().trim().optional(),
     splitWithId: z.string().trim().optional(),
+    paysStatementSourceId: z.string().trim().optional(),
+    paysStatementMonth: yearMonthSchema.optional(),
+    originalCurrency: z.string().trim().max(8).optional(),
+    originalAmountMinor: z.number().int().min(0).optional(),
+    fxRateNote: z.string().trim().max(80).optional(),
+    tags: z.array(z.string().trim().max(32)).max(8).optional(),
+    reimbursementStatus: z.enum(['pending', 'submitted', 'reimbursed']).optional(),
     note: z.string().trim().max(300, 'Note must be 300 characters or fewer.'),
   })
   .superRefine((data, ctx) => {

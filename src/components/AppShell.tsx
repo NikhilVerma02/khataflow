@@ -2,6 +2,7 @@ import {
   BarChart3,
   Clock,
   Home,
+  Layers,
   LogIn,
   LogOut,
   Moon,
@@ -12,6 +13,7 @@ import {
   Users,
   Wallet,
   WifiOff,
+  Wrench,
 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
@@ -34,7 +36,9 @@ const sidebarNavItems = [
   { to: '/', label: 'Home', icon: Home },
   { to: '/history', label: 'History', icon: Clock },
   { to: '/people', label: 'People', icon: Users },
+  { to: '/groups', label: 'Groups', icon: Layers },
   { to: '/summary', label: 'Summary', icon: BarChart3 },
+  { to: '/tools', label: 'Tools', icon: Wrench },
   { to: '/settings', label: 'Settings', icon: Settings },
 ] as const;
 
@@ -270,6 +274,34 @@ export function AppShell({ children }: { children: ReactNode }) {
               }
             >
               <Users className="h-[18px] w-[18px]" />
+            </NavLink>
+            <NavLink
+              to="/groups"
+              aria-label="Groups"
+              title="Groups"
+              className={({ isActive }) =>
+                `inline-flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${
+                  isActive
+                    ? 'bg-accent-soft text-accent-ink'
+                    : 'text-ink-muted hover:bg-surface-subtle hover:text-ink'
+                }`
+              }
+            >
+              <Layers className="h-[18px] w-[18px]" />
+            </NavLink>
+            <NavLink
+              to="/tools"
+              aria-label="Tools"
+              title="Tools"
+              className={({ isActive }) =>
+                `inline-flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${
+                  isActive
+                    ? 'bg-accent-soft text-accent-ink'
+                    : 'text-ink-muted hover:bg-surface-subtle hover:text-ink'
+                }`
+              }
+            >
+              <Wrench className="h-[18px] w-[18px]" />
             </NavLink>
             {user ? (
               <button
