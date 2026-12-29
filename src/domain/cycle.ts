@@ -65,7 +65,7 @@ export function getStatementMonthForDate(
   assertValidDayOfMonth(statementDay, 'statementDay');
   const { year, month, day } = parseLocalDate(txDate);
 
-  if (statementOverride !== undefined) {
+  if (statementOverride != null) {
     parseYearMonth(statementOverride);
     return statementOverride;
   }
@@ -90,7 +90,7 @@ export function getDueDate(
   assertValidDayOfMonth(statementDay, 'statementDay');
   assertValidDayOfMonth(dueDay, 'dueDay');
 
-  if (overrideDueDate !== undefined) {
+  if (overrideDueDate != null) {
     parseLocalDate(overrideDueDate);
     return overrideDueDate;
   }

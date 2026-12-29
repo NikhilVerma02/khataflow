@@ -286,7 +286,7 @@ export function computeCardStatementSummary(input: CardStatementInput): CardStat
     cycleStartDate: cycle.startDate,
     cycleEndDate: cycle.endDate,
     dueDate,
-    isDueDateOverridden: overrideDueDate !== undefined,
+    isDueDateOverridden: overrideDueDate != null,
     totalToPayBankPaise: normalizedTotal,
     flatmateSharePaise: normalizedFlatmateShare,
     mySharePaise: normalizeZero(normalizedTotal - normalizedFlatmateShare),

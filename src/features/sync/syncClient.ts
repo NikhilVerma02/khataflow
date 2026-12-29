@@ -763,10 +763,28 @@ export async function runIncrementalSync(
           const local = await db.transactions.get(item.id);
           // Never overwrite partner-owned shared entries from personal /api/sync
           if (local?.sharedFromPartner) continue;
+          const normalizedItem: Transaction = {
+            ...item,
+            categoryId: item.categoryId ?? undefined,
+            appId: item.appId ?? undefined,
+            sourceId: item.sourceId ?? undefined,
+            friendSharePaise: item.friendSharePaise ?? undefined,
+            statementOverride: item.statementOverride ?? undefined,
+            refundOf: item.refundOf ?? undefined,
+            splitWithId: item.splitWithId ?? undefined,
+            deletedAt: item.deletedAt ?? undefined,
+          };
           const missingSplitWith =
-            Boolean(local && !local.splitWithId && item.splitWithId && local.updatedAt === item.updatedAt);
-          if (!local || item.updatedAt > local.updatedAt || missingSplitWith) {
-            await db.transactions.put(item);
+            Boolean(
+              local &&
+                !local.splitWithId &&
+                normalizedItem.splitWithId &&
+                local.updatedAt === normalizedItem.updatedAt,
+            );
+          const hasNullFriendShare =
+            local !== undefined && (local.friendSharePaise as unknown) === null;
+          if (!local || normalizedItem.updatedAt > local.updatedAt || missingSplitWith || hasNullFriendShare) {
+            await db.transactions.put(normalizedItem);
             pulled += 1;
           }
         }
@@ -853,7 +871,7 @@ export async function runIncrementalSync(
               // send as only_mine so the partner's phone sees 100% of that entry as owed by them!
               const isFullPartnerShare =
                 tx.paidBy === 'me' &&
-                tx.friendSharePaise !== undefined &&
+                tx.friendSharePaise != null &&
                 tx.friendSharePaise >= tx.amountPaise;
 
               return {

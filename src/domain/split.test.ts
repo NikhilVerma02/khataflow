@@ -236,4 +236,22 @@ describe('split rules (AGENTS.md section 3.3)', () => {
     // Full refund matches original sharedPaise
     expect(computeProportionalSharedPaise(100000, 100000, 60000)).toBe(60000);
   });
+
+  it('treats JSON null friendSharePaise from synced server records as unset', () => {
+    expect(
+      computeTransactionImpact({
+        type: 'expense',
+        amountPaise: 100000,
+        paidBy: 'me',
+        splitMode: 'half',
+        sharedPaise: 100000,
+        friendSharePaise: null as unknown as undefined,
+      }),
+    ).toEqual({
+      myExpensePaise: 50000,
+      balanceDeltaPaise: 50000,
+      cardImpactPaise: 100000,
+      flatmateSharePaise: 50000,
+    });
+  });
 });

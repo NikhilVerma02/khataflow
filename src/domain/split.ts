@@ -93,7 +93,8 @@ export function computeSplit(input: SplitInput): SplitResult {
   const cardImpactPaise = paidBy === 'me' ? amountPaise : 0;
 
   // Exact override used by multi-member / percent / shares / exact / paid-for-friends splits
-  if (friendSharePaise !== undefined) {
+  // Use `!= null` so JSON `null` from older synced records is treated identically to `undefined`.
+  if (friendSharePaise != null) {
     const exactFriend = Math.min(amountPaise, Math.max(0, assertSafeIntegerPaise(friendSharePaise, 'friendSharePaise')));
     if (paidBy === 'me') {
       return {
