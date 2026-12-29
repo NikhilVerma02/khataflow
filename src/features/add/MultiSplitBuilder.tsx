@@ -1,7 +1,13 @@
 import { Check, User, Users } from 'lucide-react';
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { computeGroupAllocations, formatPaise, type GroupSplitMode, type Person } from '../../domain';
+import {
+  computeGroupAllocations,
+  DEFAULT_PERSON_ID,
+  formatPaise,
+  type GroupSplitMode,
+  type Person,
+} from '../../domain';
 
 export const ME_MEMBER_ID = '__me__';
 
@@ -45,7 +51,12 @@ export function evaluateMultiSplit(
     };
   }
 
-  const activePeople = people.filter((p) => !p.deletedAt && !p.archived);
+  const activePeople = people.filter(
+    (p) =>
+      !p.deletedAt &&
+      !p.archived &&
+      !(p.id === DEFAULT_PERSON_ID && !p.connectionId && !p.linkedUserId),
+  );
   const validIds = state.selectedIds.filter(
     (id) => id === ME_MEMBER_ID || activePeople.some((p) => p.id === id),
   );
@@ -129,7 +140,13 @@ export function MultiSplitBuilder({
   onChange: (next: MultiSplitState) => void;
 }) {
   const activePeople = useMemo(
-    () => people.filter((p) => !p.deletedAt && !p.archived),
+    () =>
+      people.filter(
+        (p) =>
+          !p.deletedAt &&
+          !p.archived &&
+          !(p.id === DEFAULT_PERSON_ID && !p.connectionId && !p.linkedUserId),
+      ),
     [people],
   );
 

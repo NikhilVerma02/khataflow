@@ -31,7 +31,6 @@ import {
 } from '../../data';
 import {
   computeBalancesByPerson,
-  DEFAULT_PERSON_ID,
   formatPaise,
   type Person,
 } from '../../domain';
@@ -692,7 +691,7 @@ export function PeoplePage() {
                         <Archive className="h-4 w-4" />
                       )}
                     </button>
-                    {person.id !== DEFAULT_PERSON_ID && !isConnected && (
+                    {!isConnected && (
                       <button
                         type="button"
                         aria-label={`Delete ${person.name}`}

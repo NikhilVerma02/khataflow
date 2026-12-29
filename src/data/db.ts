@@ -1,6 +1,5 @@
 import Dexie, { type Table } from 'dexie';
 import {
-  DEFAULT_PERSON_ID,
   type CardStatementMeta,
   type Category,
   type EmiPlan,
@@ -155,19 +154,6 @@ export function ensureSeeded(database: ExpenseTrackerDB = db): Promise<void> {
         const categoryCount = await database.categories.count();
         if (categoryCount === 0) {
           await database.categories.bulkPut(DEFAULT_CATEGORIES);
-        }
-
-        const peopleCount = await database.people.count();
-        if (peopleCount === 0) {
-          const ts = new Date().toISOString();
-          await database.people.put({
-            id: DEFAULT_PERSON_ID,
-            name: settingsRow.flatmateName || 'Flatmate',
-            note: 'Default split partner',
-            archived: false,
-            createdAt: ts,
-            updatedAt: ts,
-          });
         }
       },
     )
