@@ -301,7 +301,7 @@ export function AddTransactionPage() {
       if (mem.appId) setAppId(mem.appId);
       if (mem.sourceId) setSourceId(mem.sourceId);
     }
-    if (mem.splitMode) setSplitMode(mem.splitMode);
+    if (isEditing && mem.splitMode) setSplitMode(mem.splitMode);
     setAppliedMemoryFor(mem.merchant);
   };
 
@@ -375,14 +375,65 @@ export function AddTransactionPage() {
           impact: { myExpensePaise: 0, balanceDeltaPaise: 0, cardImpactPaise: 0, flatmateSharePaise: 0 },
         };
       }
+      // New Add flow: read directly from MultiSplitBuilder so top pill always matches checkboxes
+      if (!isEditing && (type === 'expense' || type === 'refund')) {
+        if (!multiSplit.enabled) {
+          const sign = type === 'refund' ? -1 : 1;
+          return {
+            amountPaise,
+            impact: {
+              myExpensePaise: sign * amountPaise,
+              balanceDeltaPaise: 0,
+              cardImpactPaise: paidBy === 'me' ? sign * amountPaise : 0,
+              flatmateSharePaise: 0,
+            },
+            label: undefined as string | undefined,
+          };
+        }
+        const ev = evaluateMultiSplit(amountPaise, multiSplit, visiblePeople);
+        if (!ev.valid) return null;
+        const sign = type === 'refund' ? -1 : 1;
+        const friendAllocs = ev.allocations.filter((a) => !a.isMe && a.amountPaise > 0);
+        const targetLabel =
+          paidBy === 'flatmate'
+            ? flatmateName
+            : friendAllocs.length === 1
+              ? friendAllocs[0]!.name
+              : friendAllocs.length > 1
+                ? `${friendAllocs.length} friends`
+                : flatmateName;
+        if (paidBy === 'me') {
+          return {
+            amountPaise,
+            impact: {
+              myExpensePaise: sign * ev.mySharePaise,
+              balanceDeltaPaise: sign * ev.friendsTotalPaise,
+              cardImpactPaise: sign * amountPaise,
+              flatmateSharePaise: sign * ev.friendsTotalPaise,
+            },
+            label: targetLabel,
+          };
+        }
+        return {
+          amountPaise,
+          impact: {
+            myExpensePaise: sign * ev.mySharePaise,
+            balanceDeltaPaise: -sign * ev.mySharePaise,
+            cardImpactPaise: 0,
+            flatmateSharePaise: sign * (amountPaise - ev.mySharePaise),
+          },
+          label: targetLabel,
+        };
+      }
+
       const customShared = splitMode === 'partial' ? parseRupeesToPaise(sharedText) : undefined;
       const sharedPaise = resolveSharedPaise(amountPaise, splitMode, customShared);
       const impact = computeTransactionImpact({ type, amountPaise, paidBy, splitMode, sharedPaise });
-      return { amountPaise, impact };
+      return { amountPaise, impact, label: flatmateName };
     } catch {
       return null;
     }
-  }, [amountText, type, paidBy, splitMode, sharedText]);
+  }, [amountText, type, paidBy, splitMode, sharedText, isEditing, multiSplit, visiblePeople, flatmateName]);
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -403,7 +454,7 @@ export function AddTransactionPage() {
       if (!merchant.trim()) {
         nextErrors.merchant = 'Enter where you spent (e.g. Zepto, Rent).';
       }
-      if (splitMode === 'partial') {
+      if (isEditing && splitMode === 'partial') {
         try {
           sharedPaise = parseRupeesToPaise(sharedText);
           if (sharedPaise <= 0 || (amountPaise > 0 && sharedPaise > amountPaise)) {
@@ -900,7 +951,7 @@ export function AddTransactionPage() {
                       }`}
                     >
                       {livePreview.impact.balanceDeltaPaise > 0
-                        ? `${flatmateName} owes ${formatPaise(livePreview.impact.balanceDeltaPaise)}`
+                        ? `${livePreview.label ?? flatmateName} owes ${formatPaise(livePreview.impact.balanceDeltaPaise)}`
                         : `You owe ${formatPaise(Math.abs(livePreview.impact.balanceDeltaPaise))}`}
                     </span>
                   )}
