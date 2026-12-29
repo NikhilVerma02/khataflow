@@ -20,6 +20,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { FancySelect } from '../../components/FancySelect';
 import { Button, Card, Field, Input } from '../../components/ui';
 import { useToast } from '../../components/Toast';
+import { useAuth } from '../auth/AuthContext';
 import { addReminder, loadReminderPrefs } from '../reminders/remindersStore';
 import { shareOrCopyText } from '../summary/shareSummary';
 import { requestQuickAddDraft } from '../llm/llmClient';
@@ -89,6 +90,7 @@ export function AddTransactionPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { showToast } = useToast();
+  const { user } = useAuth();
   const amountRef = useRef<HTMLInputElement>(null);
 
   const refsQuery = useLiveQuery(
@@ -182,13 +184,17 @@ export function AddTransactionPage() {
     setQuickError('');
     setQuickLoading(true);
     try {
-      const draft = await requestQuickAddDraft(llmConfig, {
-        text: raw,
-        today: getTodayLocalDate(),
-        categories: refsQuery.data.categories.filter((c) => !c.archived).map((c) => c.name),
-        apps: refsQuery.data.apps.filter((a) => !a.archived).map((a) => a.name),
-        sources: refsQuery.data.sources.filter((s) => !s.archived).map((s) => s.name),
-      });
+      const draft = await requestQuickAddDraft(
+        llmConfig,
+        {
+          text: raw,
+          today: getTodayLocalDate(),
+          categories: refsQuery.data.categories.filter((c) => !c.archived).map((c) => c.name),
+          apps: refsQuery.data.apps.filter((a) => !a.archived).map((a) => a.name),
+          sources: refsQuery.data.sources.filter((s) => !s.archived).map((s) => s.name),
+        },
+        Boolean(user),
+      );
 
       setType('expense');
       if (draft.amount) setAmountText(draft.amount);

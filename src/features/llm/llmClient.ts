@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { isValidLocalDate, isValidYearMonth } from '../../domain';
-import { buildAuthHeaders } from '../sync/syncClient';
+import { buildAuthHeaders, getSessionToken } from '../sync/syncClient';
 import type { LLMConfig } from './llmConfig';
 
 const rupeeStrSchema = z
@@ -105,8 +105,13 @@ function assertReady(config: LLMConfig, allowSessionAuth = false): string {
   if (!baseUrl) {
     throw new LLMClientError('missing_url', 'Set your FastAPI backend URL in Settings.');
   }
-  if (!allowSessionAuth && !config.accessToken.trim()) {
-    throw new LLMClientError('missing_token', 'Set your secret access token in Settings.');
+  const hasToken = Boolean(config.accessToken.trim());
+  const hasSession = allowSessionAuth || Boolean(getSessionToken());
+  if (!hasToken && !hasSession) {
+    throw new LLMClientError(
+      'missing_token',
+      'Sign in to your account or set your secret access token in Settings.',
+    );
   }
   return baseUrl;
 }
@@ -160,7 +165,12 @@ async function postJson<T>(
       // ignore non-JSON error body
     }
     if (response.status === 401) {
-      throw new LLMClientError('unauthorized', 'Invalid access token. Check Settings.');
+      throw new LLMClientError(
+        'unauthorized',
+        config.accessToken.trim()
+          ? 'Invalid access token. Check Settings.'
+          : 'Your session expired. Sign in again or set an access token in Settings.',
+      );
     }
     if (response.status === 429) {
       throw new LLMClientError(
@@ -203,8 +213,9 @@ export async function requestQuickAddDraft(
     apps: string[];
     sources: string[];
   },
+  allowSessionAuth = false,
 ): Promise<QuickAddDraft> {
-  return postJson(config, '/api/llm/quick-add', payload, quickAddDraftSchema);
+  return postJson(config, '/api/llm/quick-add', payload, quickAddDraftSchema, 18_000, allowSessionAuth);
 }
 
 export async function requestAskQuery(
@@ -216,8 +227,9 @@ export async function requestAskQuery(
     apps: string[];
     sources: string[];
   },
+  allowSessionAuth = false,
 ): Promise<AskDataQuery> {
-  return postJson(config, '/api/llm/ask', payload, askDataQuerySchema);
+  return postJson(config, '/api/llm/ask', payload, askDataQuerySchema, 18_000, allowSessionAuth);
 }
 
 export async function requestMonthlyInsights(
@@ -232,11 +244,12 @@ export async function requestMonthlyInsights(
     categoryTotals: Array<{ category: string; amountRupees: string }>;
     cardTotalCount: number;
   },
+  allowSessionAuth = false,
 ): Promise<InsightsResponse> {
   if (!config.monthlyInsightsEnabled) {
     throw new LLMClientError('insights_disabled', 'Monthly insights are turned off in Settings.');
   }
-  return postJson(config, '/api/llm/insights', payload, insightsResponseSchema);
+  return postJson(config, '/api/llm/insights', payload, insightsResponseSchema, 18_000, allowSessionAuth);
 }
 
 export async function checkBackendHealth(

@@ -18,6 +18,7 @@ import { EChartBox } from '../../components/EChartBox';
 import { useTheme } from '../../components/ThemeProvider';
 import { useToast } from '../../components/Toast';
 import { Button, Card, Chip, EmptyState, Input, PageHeader, Select } from '../../components/ui';
+import { useAuth } from '../auth/AuthContext';
 import { executeAskQueryLocally, type AskExecutionResult } from '../llm/executeAskQuery';
 import { requestAskQuery, requestMonthlyInsights } from '../llm/llmClient';
 import { loadLLMConfig } from '../llm/llmConfig';
@@ -90,6 +91,7 @@ export function SummaryPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { resolvedTheme } = useTheme();
   const { showToast } = useToast();
+  const { user } = useAuth();
 
   const today = getTodayLocalDate();
   const currentMonth = getYearMonth(today);
@@ -386,13 +388,17 @@ export function SummaryPage() {
     setAskResult(null);
     setAskLoading(true);
     try {
-      const parsedQuery = await requestAskQuery(llmConfig, {
-        question: q,
-        today,
-        categories: query.data.categories.filter((c) => !c.archived).map((c) => c.name),
-        apps: query.data.apps.filter((a) => !a.archived).map((a) => a.name),
-        sources: query.data.sources.filter((s) => !s.archived).map((s) => s.name),
-      });
+      const parsedQuery = await requestAskQuery(
+        llmConfig,
+        {
+          question: q,
+          today,
+          categories: query.data.categories.filter((c) => !c.archived).map((c) => c.name),
+          apps: query.data.apps.filter((a) => !a.archived).map((a) => a.name),
+          sources: query.data.sources.filter((s) => !s.archived).map((s) => s.name),
+        },
+        Boolean(user),
+      );
       const result = executeAskQueryLocally({
         query: parsedQuery,
         transactions,
@@ -418,19 +424,23 @@ export function SummaryPage() {
     const toRupeeStr = (paise: number) => (paise / 100).toFixed(paise % 100 === 0 ? 0 : 2);
     const budget = query.data.settings.monthlyBudgetPaise;
     try {
-      const res = await requestMonthlyInsights(llmConfig, {
-        month: selectedMonth,
-        myExpenseRupees: toRupeeStr(monthSummary.myExpensePaise),
-        totalPaidByMeRupees: toRupeeStr(monthSummary.totalPaidByMePaise),
-        budgetRupees: budget ? toRupeeStr(budget) : null,
-        budgetLeftRupees: budget ? toRupeeStr(budget - monthSummary.myExpensePaise) : null,
-        sharedBalanceDeltaRupees: toRupeeStr(monthSummary.expenseBalancePaise),
-        categoryTotals: monthSummary.byCategory.slice(0, 10).map((c) => ({
-          category: c.key === 'uncategorized' ? 'Uncategorized' : catMap.get(c.key) ?? 'Other',
-          amountRupees: toRupeeStr(c.myExpensePaise),
-        })),
-        cardTotalCount: creditCards.length,
-      });
+      const res = await requestMonthlyInsights(
+        llmConfig,
+        {
+          month: selectedMonth,
+          myExpenseRupees: toRupeeStr(monthSummary.myExpensePaise),
+          totalPaidByMeRupees: toRupeeStr(monthSummary.totalPaidByMePaise),
+          budgetRupees: budget ? toRupeeStr(budget) : null,
+          budgetLeftRupees: budget ? toRupeeStr(budget - monthSummary.myExpensePaise) : null,
+          sharedBalanceDeltaRupees: toRupeeStr(monthSummary.expenseBalancePaise),
+          categoryTotals: monthSummary.byCategory.slice(0, 10).map((c) => ({
+            category: c.key === 'uncategorized' ? 'Uncategorized' : catMap.get(c.key) ?? 'Other',
+            amountRupees: toRupeeStr(c.myExpensePaise),
+          })),
+          cardTotalCount: creditCards.length,
+        },
+        Boolean(user),
+      );
       setInsightsNotes(res.notes);
     } catch (err) {
       setInsightsError(err instanceof Error ? err.message : 'Could not generate insights.');

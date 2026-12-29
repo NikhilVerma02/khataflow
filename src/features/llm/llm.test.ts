@@ -244,4 +244,59 @@ describe('llmClient reliability & privacy checks', () => {
       }),
     );
   });
+
+  it('allows signed-in requests without a manual access token', async () => {
+    const mockFetch = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          amount: '420',
+          merchant: 'Zepto',
+          category: 'Groceries',
+          date: '2026-12-26',
+          paidBy: 'me',
+          app: 'Google Pay',
+          source: null,
+          splitMode: 'half',
+          sharedAmount: null,
+        }),
+        { status: 200 },
+      ),
+    );
+    vi.stubGlobal('fetch', mockFetch);
+
+    const noTokenConfig: LLMConfig = { ...enabledConfig, accessToken: '' };
+    const draft = await requestQuickAddDraft(
+      noTokenConfig,
+      {
+        text: '420 zepto gpay cash split half',
+        today: '2026-12-26',
+        categories: ['Groceries'],
+        apps: ['Google Pay'],
+        sources: ['Cash wallet'],
+      },
+      true,
+    );
+    expect(draft.amount).toBe('420');
+    const callInit = mockFetch.mock.calls[0]?.[1] as RequestInit | undefined;
+    const headers = (callInit?.headers ?? {}) as Record<string, string>;
+    expect(headers['X-Access-Token']).toBeUndefined();
+    expect(callInit?.credentials).toBe('include');
+  });
+
+  it('rejects unauthenticated requests when access token is missing', async () => {
+    const noTokenConfig: LLMConfig = { ...enabledConfig, accessToken: '' };
+    await expect(
+      requestQuickAddDraft(
+        noTokenConfig,
+        {
+          text: '420 zepto',
+          today: '2026-12-26',
+          categories: [],
+          apps: [],
+          sources: [],
+        },
+        false,
+      ),
+    ).rejects.toMatchObject({ code: 'missing_token' });
+  });
 });
