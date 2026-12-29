@@ -85,6 +85,8 @@ export function SettingsPage() {
   // General settings state
   const [budgetText, setBudgetText] = useState('');
   const [flatmateName, setFlatmateName] = useState('Flatmate');
+  const [salaryStartDay, setSalaryStartDay] = useState('1');
+  const [reserveBills, setReserveBills] = useState(false);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [generalError, setGeneralError] = useState('');
 
@@ -96,6 +98,8 @@ export function SettingsPage() {
         : '',
     );
     setFlatmateName(data.data.settings.flatmateName);
+    setSalaryStartDay(String(data.data.settings.budgetCycleStartDay ?? 1));
+    setReserveBills(Boolean(data.data.settings.reserveUpcomingBills));
     setSettingsLoaded(true);
   }, [data.data, settingsLoaded]);
 
@@ -106,6 +110,9 @@ export function SettingsPage() {
   const [srcType, setSrcType] = useState<PaymentSourceType>('credit_card');
   const [srcStmtDay, setSrcStmtDay] = useState('14');
   const [srcDueDay, setSrcDueDay] = useState('2');
+  const [srcOpeningText, setSrcOpeningText] = useState('');
+  const [srcLimitText, setSrcLimitText] = useState('');
+  const [srcWaiverText, setSrcWaiverText] = useState('');
   const [srcError, setSrcError] = useState('');
 
   // App form
@@ -163,7 +170,12 @@ export function SettingsPage() {
       const monthlyBudgetPaise = budgetText.trim()
         ? parseRupeesToPaise(budgetText)
         : null;
-      await updateSettings({ monthlyBudgetPaise, flatmateName: flatmateName.trim() });
+      await updateSettings({
+        monthlyBudgetPaise,
+        flatmateName: flatmateName.trim(),
+        budgetCycleStartDay: Math.min(28, Math.max(1, Number(salaryStartDay) || 1)),
+        reserveUpcomingBills: reserveBills,
+      });
       showToast({ message: 'Settings saved', tone: 'success' });
     } catch (err) {
       setGeneralError(formatUserError(err, 'Invalid settings.'));
@@ -176,6 +188,9 @@ export function SettingsPage() {
     setSrcType(src.type);
     setSrcStmtDay(String(src.statementDay ?? 14));
     setSrcDueDay(String(src.dueDay ?? 2));
+    setSrcOpeningText(src.openingBalancePaise ? String(src.openingBalancePaise / 100) : '');
+    setSrcLimitText(src.creditLimitPaise ? String(src.creditLimitPaise / 100) : '');
+    setSrcWaiverText(src.annualFeeWaiverPaise ? String(src.annualFeeWaiverPaise / 100) : '');
     setSrcError('');
     setShowSourceForm(true);
   };
@@ -186,6 +201,9 @@ export function SettingsPage() {
     setSrcType('credit_card');
     setSrcStmtDay('14');
     setSrcDueDay('2');
+    setSrcOpeningText('');
+    setSrcLimitText('');
+    setSrcWaiverText('');
     setSrcError('');
     setShowSourceForm(false);
   };
@@ -199,6 +217,17 @@ export function SettingsPage() {
         type: srcType,
         statementDay: srcType === 'credit_card' ? Number(srcStmtDay) : undefined,
         dueDay: srcType === 'credit_card' ? Number(srcDueDay) : undefined,
+        openingBalancePaise: srcOpeningText.trim()
+          ? parseRupeesToPaise(srcOpeningText)
+          : undefined,
+        creditLimitPaise:
+          srcType === 'credit_card' && srcLimitText.trim()
+            ? parseRupeesToPaise(srcLimitText)
+            : undefined,
+        annualFeeWaiverPaise:
+          srcType === 'credit_card' && srcWaiverText.trim()
+            ? parseRupeesToPaise(srcWaiverText)
+            : undefined,
       };
       if (editingSourceId) {
         await updatePaymentSource(editingSourceId, payload);
@@ -364,6 +393,35 @@ export function SettingsPage() {
                 onChange={(e) => setFlatmateName(e.target.value)}
               />
             </Field>
+            <Field
+              label="Salary / budget cycle start day (1–28)"
+              htmlFor="set-cycle-day"
+              hint="1 = calendar month, or set your payday (e.g. 28 or 5)."
+            >
+              <Input
+                id="set-cycle-day"
+                type="number"
+                min={1}
+                max={28}
+                value={salaryStartDay}
+                onChange={(e) => setSalaryStartDay(e.target.value)}
+                className="tabular"
+              />
+            </Field>
+            <label className="flex items-start gap-2.5 text-sm cursor-pointer pt-5">
+              <input
+                type="checkbox"
+                checked={reserveBills}
+                onChange={(e) => setReserveBills(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-teal-600"
+              />
+              <span>
+                <span className="font-medium block">Reserve upcoming recurring bills</span>
+                <span className="text-xs text-ink-muted">
+                  Subtract bills due later this cycle before calculating Safe-to-Spend.
+                </span>
+              </span>
+            </label>
           </div>
           {generalError && <p className="text-xs font-medium text-danger">{generalError}</p>}
           <Button type="submit">Save preferences</Button>
@@ -463,7 +521,39 @@ export function SettingsPage() {
                       className="tabular"
                     />
                   </Field>
+                  <Field label="Credit limit (₹, optional)" htmlFor="src-limit">
+                    <Input
+                      id="src-limit"
+                      inputMode="decimal"
+                      placeholder="e.g. 50000"
+                      value={srcLimitText}
+                      onChange={(e) => setSrcLimitText(e.target.value)}
+                      className="tabular"
+                    />
+                  </Field>
+                  <Field label="Annual fee waiver target (₹, optional)" htmlFor="src-waiver">
+                    <Input
+                      id="src-waiver"
+                      inputMode="decimal"
+                      placeholder="e.g. 100000"
+                      value={srcWaiverText}
+                      onChange={(e) => setSrcWaiverText(e.target.value)}
+                      className="tabular"
+                    />
+                  </Field>
                 </>
+              )}
+              {srcType !== 'credit_card' && (
+                <Field label="Opening balance (₹, optional)" htmlFor="src-opening">
+                  <Input
+                    id="src-opening"
+                    inputMode="decimal"
+                    placeholder="e.g. 25000"
+                    value={srcOpeningText}
+                    onChange={(e) => setSrcOpeningText(e.target.value)}
+                    className="tabular"
+                  />
+                </Field>
               )}
             </div>
             {srcError && <p className="text-xs font-medium text-danger">{srcError}</p>}

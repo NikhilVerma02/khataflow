@@ -50,8 +50,10 @@ import {
   getStatementMonthForDate,
   getTodayLocalDate,
   parseRupeesToPaise,
+  predictCategoryId,
   resolveSharedPaise,
   type PaidBy,
+  type ReimbursementStatus,
   type SplitMode,
   type TransactionType,
 } from '../../domain';
@@ -114,6 +116,13 @@ export function AddTransactionPage() {
   const [splitWithId, setSplitWithId] = useState('');
   const [sharedText, setSharedText] = useState('');
   const [statementOverride, setStatementOverride] = useState('');
+  const [paysStatementSourceId, setPaysStatementSourceId] = useState('');
+  const [paysStatementMonth, setPaysStatementMonth] = useState('');
+  const [originalCurrency, setOriginalCurrency] = useState('');
+  const [originalAmountText, setOriginalAmountText] = useState('');
+  const [fxRateNote, setFxRateNote] = useState('');
+  const [tags, setTags] = useState<string[]>([]);
+  const [reimbursementStatus, setReimbursementStatus] = useState<ReimbursementStatus>('pending');
   const [note, setNote] = useState('');
   const [showMore, setShowMore] = useState(false);
   const [hydrated, setHydrated] = useState(false);
@@ -225,8 +234,23 @@ export function AddTransactionPage() {
       setSplitWithId(existing.splitWithId ?? people.find((p) => !p.archived)?.id ?? '');
       setSharedText(existing.splitMode === 'partial' ? paiseToInput(existing.sharedPaise) : '');
       setStatementOverride(existing.statementOverride ?? '');
+      setPaysStatementSourceId(existing.paysStatementSourceId ?? '');
+      setPaysStatementMonth(existing.paysStatementMonth ?? '');
+      setOriginalCurrency(existing.originalCurrency ?? '');
+      setOriginalAmountText(
+        existing.originalAmountMinor !== undefined ? String(existing.originalAmountMinor / 100) : '',
+      );
+      setFxRateNote(existing.fxRateNote ?? '');
+      setTags(existing.tags ?? []);
+      setReimbursementStatus(existing.reimbursementStatus ?? 'pending');
       setNote(existing.note);
-      if (existing.note || existing.statementOverride) {
+      if (
+        existing.note ||
+        existing.statementOverride ||
+        existing.paysStatementSourceId ||
+        existing.originalCurrency ||
+        (existing.tags?.length ?? 0) > 0
+      ) {
         setShowMore(true);
       }
       setHydrated(true);
@@ -249,7 +273,16 @@ export function AddTransactionPage() {
     const trimmed = name.trim();
     if (!trimmed) return;
     const mem = await getMerchantMemory(trimmed);
-    if (!mem) return;
+    if (!mem) {
+      // Offline self-learning auto-categorizer fallback (Phase 12)
+      const guess = predictCategoryId(
+        trimmed,
+        [],
+        refsQuery.data?.categories ?? [],
+      );
+      if (guess) setCategoryId(guess);
+      return;
+    }
     if (mem.categoryId) setCategoryId(mem.categoryId);
     if (mem.paidBy) setPaidBy(mem.paidBy);
     if (mem.paidBy !== 'flatmate') {
@@ -404,6 +437,20 @@ export function AddTransactionPage() {
             ? statementOverride
             : undefined,
         splitWithId: needsPersonPicker ? splitWithId || selectedPerson?.id || undefined : undefined,
+        paysStatementSourceId:
+          type === 'transfer' && paysStatementSourceId ? paysStatementSourceId : undefined,
+        paysStatementMonth:
+          type === 'transfer' && paysStatementSourceId && paysStatementMonth
+            ? paysStatementMonth
+            : undefined,
+        originalCurrency: originalCurrency.trim() || undefined,
+        originalAmountMinor:
+          originalCurrency.trim() && originalAmountText.trim()
+            ? Math.round((Number(originalAmountText) || 0) * 100)
+            : undefined,
+        fxRateNote: originalCurrency.trim() && fxRateNote.trim() ? fxRateNote.trim() : undefined,
+        tags: tags.length > 0 ? tags : undefined,
+        reimbursementStatus: tags.includes('Work Claim') ? reimbursementStatus : undefined,
         note: note.trim(),
       };
 
@@ -1072,6 +1119,114 @@ export function AddTransactionPage() {
                       className="tabular"
                     />
                   </Field>
+                )}
+                {type === 'transfer' && (
+                  <>
+                    <Field label="Paying card bill for (optional)" htmlFor="tx-pay-card">
+                      <select
+                        id="tx-pay-card"
+                        value={paysStatementSourceId}
+                        onChange={(e) => setPaysStatementSourceId(e.target.value)}
+                        className="w-full rounded-2xl border border-line bg-surface px-3.5 min-h-[44px] text-sm text-ink"
+                      >
+                        <option value="">Not linked to a card</option>
+                        {visibleSources
+                          .filter((s) => s.type === 'credit_card')
+                          .map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                      </select>
+                    </Field>
+                    {paysStatementSourceId && (
+                      <Field label="Statement month paid" htmlFor="tx-pay-month">
+                        <Input
+                          id="tx-pay-month"
+                          type="month"
+                          value={paysStatementMonth}
+                          onChange={(e) => setPaysStatementMonth(e.target.value)}
+                          className="tabular"
+                        />
+                      </Field>
+                    )}
+                  </>
+                )}
+                <div className="sm:col-span-2 space-y-2">
+                  <p className="text-xs font-semibold text-ink-muted">Tax &amp; work claim tags (optional)</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {['Work Claim', 'HRA', '80C', '80D', 'Medical'].map((tag) => {
+                      const active = tags.includes(tag);
+                      return (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() =>
+                            setTags((prev) =>
+                              prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag],
+                            )
+                          }
+                          className={`rounded-xl px-2.5 py-1 text-xs font-semibold border cursor-pointer ${
+                            active
+                              ? 'bg-accent text-accent-contrast border-accent'
+                              : 'bg-surface-subtle text-ink-muted border-line'
+                          }`}
+                        >
+                          {tag}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {tags.includes('Work Claim') && (
+                    <div className="flex items-center gap-2 pt-1">
+                      <span className="text-xs text-ink-muted">Claim status:</span>
+                      {(['pending', 'submitted', 'reimbursed'] as const).map((st) => (
+                        <button
+                          key={st}
+                          type="button"
+                          onClick={() => setReimbursementStatus(st)}
+                          className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold capitalize cursor-pointer ${
+                            reimbursementStatus === st
+                              ? 'bg-accent-soft text-accent-ink border border-accent/40'
+                              : 'bg-surface-subtle text-ink-muted border border-line'
+                          }`}
+                        >
+                          {st}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <Field label="Foreign currency (optional)" htmlFor="tx-fx-cur">
+                  <Input
+                    id="tx-fx-cur"
+                    placeholder="e.g. USD, EUR, AED, THB"
+                    maxLength={6}
+                    value={originalCurrency}
+                    onChange={(e) => setOriginalCurrency(e.target.value.toUpperCase())}
+                  />
+                </Field>
+                {originalCurrency.trim() && (
+                  <>
+                    <Field label={`Amount in ${originalCurrency}`} htmlFor="tx-fx-amt">
+                      <Input
+                        id="tx-fx-amt"
+                        inputMode="decimal"
+                        placeholder="e.g. 25.00"
+                        value={originalAmountText}
+                        onChange={(e) => setOriginalAmountText(e.target.value)}
+                        className="tabular"
+                      />
+                    </Field>
+                    <Field label="FX rate note (optional)" htmlFor="tx-fx-note" className="sm:col-span-2">
+                      <Input
+                        id="tx-fx-note"
+                        placeholder="e.g. 1 USD = ₹85.20"
+                        value={fxRateNote}
+                        onChange={(e) => setFxRateNote(e.target.value)}
+                      />
+                    </Field>
+                  </>
                 )}
               </div>
             )}

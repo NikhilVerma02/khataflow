@@ -70,6 +70,7 @@ import {
 import { useAuth } from '../auth/AuthContext';
 import { displayNameFromEmail } from '../sync/syncClient';
 import { SettleUpModal } from './SettleUpModal';
+import { WeeklyBriefingCard } from './WeeklyBriefingCard';
 
 const CARD_GRADIENTS = [
   'from-[#07262a] via-[#0f4d49] to-[#0f766e]',
@@ -1229,6 +1230,15 @@ export function HomePage() {
           )}
         </div>
       )}
+
+      {/* Smart Weekly Briefing (Phase 12: pure local insights & anomalies) */}
+      <WeeklyBriefingCard
+        transactions={query.data?.transactions ?? []}
+        categories={query.data?.categories ?? []}
+        recurring={query.data?.recurring ?? []}
+        today={today}
+        netBalancePaise={runningBalance}
+      />
 
       {/* Recent Activity */}
       <section className="space-y-3 animate-enter stagger-5">

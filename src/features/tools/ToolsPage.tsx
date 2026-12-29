@@ -3,6 +3,7 @@ import {
   Calculator,
   Clock,
   CreditCard,
+  Download,
   FileCheck2,
   Plus,
   Repeat,
@@ -25,6 +26,8 @@ import {
   listTransactions,
   listWishlistCooldowns,
   softDeleteEmiPlan,
+  triggerFileDownload,
+  updateTransaction,
   updateWishlistStatus,
   useLiveQuery,
 } from '../../data';
@@ -408,20 +411,94 @@ export function ToolsPage() {
       {/* Tax & Reimbursement Vault */}
       {tab === 'claims' && (
         <Card className="space-y-3">
-          <h2 className="text-base font-bold">Tax &amp; Work Reimbursement Vault</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-bold">Tax &amp; Work Reimbursement Vault</h2>
+            {taggedClaims.length > 0 && (
+              <Button
+                variant="secondary"
+                className="min-h-[34px] text-xs px-3"
+                onClick={() => {
+                  const esc = (v: string) => {
+                    const safe = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
+                    return `"${safe.replace(/"/g, '""')}"`;
+                  };
+                  const rows = [
+                    ['Date', 'Merchant', 'Amount (INR)', 'Tags', 'Claim Status', 'Note'].join(','),
+                    ...taggedClaims.map((t) =>
+                      [
+                        esc(t.date),
+                        esc(t.merchant),
+                        (t.amountPaise / 100).toFixed(2),
+                        esc((t.tags ?? []).join('; ')),
+                        esc(t.reimbursementStatus ?? ''),
+                        esc(t.note),
+                      ].join(','),
+                    ),
+                  ];
+                  triggerFileDownload(
+                    rows.join('\n'),
+                    `khataflow-claims-${today}.csv`,
+                    'text/csv;charset=utf-8',
+                  );
+                  showToast({ message: 'Claims pack CSV downloaded!', tone: 'success' });
+                }}
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export CSV pack
+              </Button>
+            )}
+          </div>
           {taggedClaims.length === 0 ? (
             <p className="text-xs text-ink-muted">
-              Tag any transaction with <strong>Work Claim</strong>, <strong>HRA</strong>, <strong>80C</strong>, <strong>80D</strong>, or <strong>Medical</strong> when adding/editing to track it here.
+              Tag any transaction with <strong>Work Claim</strong>, <strong>HRA</strong>, <strong>80C</strong>, <strong>80D</strong>, or <strong>Medical</strong> when adding/editing to track and export it here.
             </p>
           ) : (
             <div className="space-y-2">
               {taggedClaims.map((t) => (
-                <div key={t.id} className="rounded-2xl border border-line bg-surface-subtle/60 p-3 flex items-center justify-between">
+                <div key={t.id} className="rounded-2xl border border-line bg-surface-subtle/60 p-3 flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <p className="text-sm font-semibold">{t.merchant}</p>
                     <p className="text-xs text-ink-muted">{t.date} · {t.tags?.join(', ')}</p>
                   </div>
-                  <span className="text-sm font-bold tabular">{formatPaise(t.amountPaise)}</span>
+                  <div className="flex items-center gap-2">
+                    {t.tags?.includes('Work Claim') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const order = ['pending', 'submitted', 'reimbursed'] as const;
+                          const curIdx = order.indexOf(t.reimbursementStatus ?? 'pending');
+                          const next = order[(curIdx + 1) % order.length]!;
+                          void updateTransaction(t.id, {
+                            type: t.type,
+                            date: t.date,
+                            amountPaise: t.amountPaise,
+                            merchant: t.merchant,
+                            categoryId: t.categoryId,
+                            paidBy: t.paidBy,
+                            appId: t.appId,
+                            sourceId: t.sourceId,
+                            splitMode: t.splitMode,
+                            sharedPaise: t.sharedPaise,
+                            statementOverride: t.statementOverride,
+                            refundOf: t.refundOf,
+                            splitWithId: t.splitWithId,
+                            paysStatementSourceId: t.paysStatementSourceId,
+                            paysStatementMonth: t.paysStatementMonth,
+                            originalCurrency: t.originalCurrency,
+                            originalAmountMinor: t.originalAmountMinor,
+                            fxRateNote: t.fxRateNote,
+                            tags: t.tags,
+                            reimbursementStatus: next,
+                            note: t.note,
+                          });
+                        }}
+                        className="rounded-lg bg-accent-soft text-accent-ink px-2.5 py-1 text-[11px] font-bold capitalize cursor-pointer"
+                      >
+                        {t.reimbursementStatus ?? 'pending'}
+                      </button>
+                    )}
+                    <span className="text-sm font-bold tabular">{formatPaise(t.amountPaise)}</span>
+                  </div>
                 </div>
               ))}
             </div>
