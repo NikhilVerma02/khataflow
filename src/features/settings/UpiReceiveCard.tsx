@@ -38,17 +38,18 @@ export function UpiReceiveCard({ settings }: { settings?: StoredSettings }) {
     setError('');
     setScanNote('');
     try {
-      const [decoded, compressed] = await Promise.all([
-        decodeUpiQrFromFile(file),
-        compressQrImageToDataUrl(file),
-      ]);
-      setQrDataUrl(compressed);
-      if (decoded?.upiId) {
-        setUpiId(decoded.upiId);
-        setScanNote(`Scanned UPI ID automatically: ${decoded.upiId}`);
-      } else {
-        setScanNote('QR saved! Could not auto-read the UPI ID — please type it above if needed.');
+      // Strictly validate that the uploaded image actually contains a valid UPI receive QR
+      const decoded = await decodeUpiQrFromFile(file);
+      if (!decoded?.upiId) {
+        setError(
+          'This is not a valid UPI receive QR code. Please upload a valid PhonePe, GPay, Paytm, or BHIM QR screenshot to receive money.',
+        );
+        return;
       }
+      const compressed = await compressQrImageToDataUrl(file);
+      setQrDataUrl(compressed);
+      setUpiId(decoded.upiId);
+      setScanNote(`Verified UPI QR! Detected ID: ${decoded.upiId}`);
     } catch (err) {
       setError(formatUserError(err, 'Could not process that QR image.'));
     } finally {

@@ -78,3 +78,53 @@ export function buildUpiPaymentLink(input: UpiPayLinkInput): string {
   if (note) params.set('tn', note);
   return `upi://pay?${params.toString()}`;
 }
+
+export type UpiAppId = 'any' | 'gpay' | 'phonepe' | 'paytm' | 'bhim';
+
+export interface UpiAppLinkOption {
+  id: UpiAppId;
+  label: string;
+  href: string;
+}
+
+/**
+ * Generates per-app UPI payment deep links for Android (`intent://` package targets)
+ * and iOS (`tez://`, `phonepe://`, `paytmmp://`, `bhim://`), plus the universal `upi://pay` link.
+ */
+export function buildUpiAppLinks(
+  input: UpiPayLinkInput,
+  platform: 'android' | 'ios' | 'other' = 'other',
+): UpiAppLinkOption[] {
+  const universal = buildUpiPaymentLink(input);
+  const query = universal.slice('upi://pay?'.length);
+
+  if (platform === 'ios') {
+    return [
+      { id: 'any', label: 'Any UPI', href: universal },
+      { id: 'gpay', label: 'GPay', href: `tez://upi/pay?${query}` },
+      { id: 'phonepe', label: 'PhonePe', href: `phonepe://pay?${query}` },
+      { id: 'paytm', label: 'Paytm', href: `paytmmp://pay?${query}` },
+      { id: 'bhim', label: 'BHIM', href: `bhim://upi/pay?${query}` },
+    ];
+  }
+
+  if (platform === 'android') {
+    const intentFor = (pkg: string) =>
+      `intent://pay?${query}#Intent;scheme=upi;package=${pkg};end`;
+    return [
+      { id: 'any', label: 'Any UPI', href: universal },
+      { id: 'gpay', label: 'GPay', href: intentFor('com.google.android.apps.nbu.paisa.user') },
+      { id: 'phonepe', label: 'PhonePe', href: intentFor('com.phonepe.app') },
+      { id: 'paytm', label: 'Paytm', href: intentFor('net.one97.paytm') },
+      { id: 'bhim', label: 'BHIM', href: intentFor('in.org.npci.upiapp') },
+    ];
+  }
+
+  return [
+    { id: 'any', label: 'Any UPI', href: universal },
+    { id: 'gpay', label: 'GPay', href: `tez://upi/pay?${query}` },
+    { id: 'phonepe', label: 'PhonePe', href: `phonepe://pay?${query}` },
+    { id: 'paytm', label: 'Paytm', href: `paytmmp://pay?${query}` },
+    { id: 'bhim', label: 'BHIM', href: `bhim://upi/pay?${query}` },
+  ];
+}

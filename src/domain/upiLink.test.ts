@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildUpiAppLinks,
   buildUpiPaymentLink,
   extractUpiFromQrPayload,
   isValidUpiId,
@@ -58,5 +59,25 @@ describe('UPI link & QR parsing helpers', () => {
     expect(() =>
       buildUpiPaymentLink({ upiId: 'bad', payeeName: 'Test', amountPaise: 100 }),
     ).toThrow();
+  });
+
+  it('builds per-app UPI deep links for Android and iOS', () => {
+    const androidLinks = buildUpiAppLinks(
+      { upiId: 'nikhil@ybl', payeeName: 'Nikhil', amountPaise: 5000 },
+      'android',
+    );
+    expect(androidLinks.map((l) => l.id)).toEqual(['any', 'gpay', 'phonepe', 'paytm', 'bhim']);
+    expect(androidLinks[1]!.href).toContain('package=com.google.android.apps.nbu.paisa.user');
+    expect(androidLinks[2]!.href).toContain('package=com.phonepe.app');
+    expect(androidLinks[3]!.href).toContain('am=50.00');
+
+    const iosLinks = buildUpiAppLinks(
+      { upiId: 'nikhil@ybl', payeeName: 'Nikhil', amountPaise: 5000 },
+      'ios',
+    );
+    expect(iosLinks[1]!.href.startsWith('tez://upi/pay?')).toBe(true);
+    expect(iosLinks[2]!.href.startsWith('phonepe://pay?')).toBe(true);
+    expect(iosLinks[3]!.href.startsWith('paytmmp://pay?')).toBe(true);
+    expect(iosLinks[4]!.href.startsWith('bhim://upi/pay?')).toBe(true);
   });
 });
