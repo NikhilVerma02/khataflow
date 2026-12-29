@@ -136,6 +136,7 @@ export const transactionInputSchema = z
     sourceId: z.string().trim().optional(),
     splitMode: splitModeSchema,
     sharedPaise: paiseNonNegativeSchema.optional(),
+    friendSharePaise: paiseNonNegativeSchema.optional(),
     statementOverride: yearMonthSchema.optional(),
     refundOf: z.string().trim().optional(),
     splitWithId: z.string().trim().optional(),

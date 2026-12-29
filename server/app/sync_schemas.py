@@ -108,6 +108,7 @@ class SyncTransaction(BaseModel):
     sourceId: Optional[str] = Field(default=None, max_length=64)
     splitMode: Literal["only_mine", "half", "partial"]
     sharedPaise: int = Field(..., ge=0)
+    friendSharePaise: Optional[int] = Field(default=None, ge=0)
     statementOverride: Optional[str] = None
     refundOf: Optional[str] = Field(default=None, max_length=64)
     splitWithId: Optional[str] = Field(default=None, max_length=64)

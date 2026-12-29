@@ -430,6 +430,10 @@ export async function createTransaction(
     sourceId: normalized.sourceId,
     splitMode: normalized.splitMode,
     sharedPaise: normalized.sharedPaise,
+    friendSharePaise:
+      parsed.friendSharePaise !== undefined
+        ? Math.min(parsed.amountPaise, parsed.friendSharePaise)
+        : undefined,
     statementOverride: normalized.statementOverride,
     refundOf: normalized.refundOf,
     splitWithId:
@@ -486,6 +490,10 @@ export async function updateTransaction(
     sourceId: normalized.sourceId,
     splitMode: normalized.splitMode,
     sharedPaise: normalized.sharedPaise,
+    friendSharePaise:
+      parsed.friendSharePaise !== undefined
+        ? Math.min(parsed.amountPaise, parsed.friendSharePaise)
+        : undefined,
     statementOverride: normalized.statementOverride,
     refundOf: normalized.refundOf,
     splitWithId:

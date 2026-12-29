@@ -294,6 +294,7 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
                     sourceId=t.source_id,
                     splitMode=t.split_mode,  # type: ignore[arg-type]
                     sharedPaise=t.shared_paise,
+                    friendSharePaise=t.friend_share_paise,
                     statementOverride=t.statement_override,
                     refundOf=t.refund_of,
                     splitWithId=t.split_with_id,
@@ -738,6 +739,7 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
                         source_id=item.sourceId,
                         split_mode=item.splitMode,
                         shared_paise=item.sharedPaise,
+                        friend_share_paise=item.friendSharePaise,
                         statement_override=item.statementOverride,
                         refund_of=item.refundOf,
                         split_with_id=item.splitWithId,
@@ -759,6 +761,7 @@ def build_sync_router(settings: ServerSettings, session_factory) -> APIRouter:
                 existing.source_id = item.sourceId
                 existing.split_mode = item.splitMode
                 existing.shared_paise = item.sharedPaise
+                existing.friend_share_paise = item.friendSharePaise
                 existing.statement_override = item.statementOverride
                 existing.refund_of = item.refundOf
                 existing.split_with_id = item.splitWithId

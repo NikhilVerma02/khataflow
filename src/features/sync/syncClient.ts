@@ -505,6 +505,7 @@ function isShareableTransaction(tx: Transaction): boolean {
   if (tx.sharedFromPartner) return false; // creator-only: never echo partner entries back
   if (tx.type === 'transfer') return false;
   if (tx.type === 'settlement') return true;
+  if ((tx.friendSharePaise ?? 0) > 0) return true;
   if (tx.splitMode !== 'only_mine') return true;
   return tx.paidBy === 'flatmate'; // "bought specifically for me"
 }
@@ -848,6 +849,13 @@ export async function runIncrementalSync(
 
               if (!matchedConn || !matchedConn.partnerUserId) return null;
 
+              // When friendSharePaise equals full amountPaise (multi-split child row or "Me unchecked"),
+              // send as only_mine so the partner's phone sees 100% of that entry as owed by them!
+              const isFullPartnerShare =
+                tx.paidBy === 'me' &&
+                tx.friendSharePaise !== undefined &&
+                tx.friendSharePaise >= tx.amountPaise;
+
               return {
                 id: tx.id,
                 connectionId: matchedConn.id,
@@ -857,8 +865,8 @@ export async function runIncrementalSync(
                 merchant: tx.merchant,
                 categoryName: tx.categoryId ? catNameById.get(tx.categoryId) ?? null : null,
                 paidByUserId: tx.paidBy === 'me' ? currentUser.id : matchedConn.partnerUserId,
-                splitMode: tx.splitMode,
-                sharedPaise: tx.sharedPaise,
+                splitMode: isFullPartnerShare ? 'only_mine' : tx.splitMode,
+                sharedPaise: isFullPartnerShare ? 0 : tx.sharedPaise,
                 note: tx.note,
                 createdAt: tx.createdAt,
                 updatedAt: tx.updatedAt,

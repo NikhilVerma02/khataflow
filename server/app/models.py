@@ -125,6 +125,7 @@ class SyncedTransaction(Base):
     source_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     split_mode: Mapped[str] = mapped_column(String(20), nullable=False)
     shared_paise: Mapped[int] = mapped_column(Integer, nullable=False)
+    friend_share_paise: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     statement_override: Mapped[Optional[str]] = mapped_column(String(7), nullable=True)
     refund_of: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     split_with_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)

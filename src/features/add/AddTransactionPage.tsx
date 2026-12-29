@@ -28,6 +28,12 @@ import { ItemizedSplitModal } from '../llm/ItemizedSplitModal';
 import { ScreenshotModal } from '../llm/ScreenshotModal';
 import { VoiceMicButton } from '../llm/VoiceMicButton';
 import {
+  evaluateMultiSplit,
+  ME_MEMBER_ID,
+  MultiSplitBuilder,
+  type MultiSplitState,
+} from './MultiSplitBuilder';
+import {
   createTransaction,
   formatUserError,
   getMerchantMemory,
@@ -130,6 +136,12 @@ export function AddTransactionPage() {
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [itemizedOpen, setItemizedOpen] = useState(false);
+  const [multiSplit, setMultiSplit] = useState<MultiSplitState>({
+    enabled: false,
+    mode: 'equal',
+    selectedIds: [],
+    weights: {},
+  });
 
   // Quick Add (Phase 5 optional LLM — fills form draft only, never auto-saves)
   const llmConfig = useMemo(() => loadLLMConfig(), []);
@@ -318,7 +330,7 @@ export function AddTransactionPage() {
   const needsPersonPicker =
     type === 'settlement' ||
     ((type === 'expense' || type === 'refund') &&
-      (splitMode !== 'only_mine' || paidBy === 'flatmate'));
+      (paidBy === 'flatmate' || (isEditing && splitMode !== 'only_mine')));
   const selectedSource = visibleSources.find((s) => s.id === sourceId);
 
   const cycleHint = useMemo(() => {
@@ -409,6 +421,127 @@ export function AddTransactionPage() {
 
     if (Object.keys(nextErrors).length > 0) {
       setErrors(nextErrors);
+      return;
+    }
+
+    // New PhonePe / Splitwise-style multi-member split save path (exact paise, zero double counting)
+    if (!isEditing && (type === 'expense' || type === 'refund') && multiSplit.enabled) {
+      const evaluated = evaluateMultiSplit(amountPaise, multiSplit, visiblePeople);
+      if (!evaluated.valid) {
+        setErrors({ form: evaluated.error ?? 'Check your split selection.' });
+        return;
+      }
+
+      setErrors({});
+      setSubmitting(true);
+      try {
+        const modeLabel =
+          multiSplit.mode === 'equal'
+            ? 'equal'
+            : multiSplit.mode === 'exact'
+              ? 'exact'
+              : multiSplit.mode === 'percent'
+                ? 'percent'
+                : 'shares';
+        const baseTags = tags.length > 0 ? tags : undefined;
+        const baseReimb = tags.includes('Work Claim') ? reimbursementStatus : undefined;
+        const baseFxCur = originalCurrency.trim() || undefined;
+        const baseFxAmt =
+          baseFxCur && originalAmountText.trim()
+            ? Math.round((Number(originalAmountText) || 0) * 100)
+            : undefined;
+        const baseFxNote = baseFxCur && fxRateNote.trim() ? fxRateNote.trim() : undefined;
+        const stmtOvr =
+          paidBy === 'me' && statementOverride ? statementOverride : undefined;
+        const splitSummaryNote = `Split of ${formatPaise(amountPaise)} (${evaluated.allocations.length} people · ${modeLabel})${note.trim() ? ` · ${note.trim()}` : ''}`.slice(0, 290);
+
+        if (paidBy === 'me') {
+          const meAlloc = evaluated.allocations.find((a) => a.isMe);
+          const friendAllocs = evaluated.allocations.filter((a) => !a.isMe && a.amountPaise > 0);
+
+          if (meAlloc && meAlloc.amountPaise > 0) {
+            await createTransaction({
+              type,
+              date,
+              amountPaise: meAlloc.amountPaise,
+              merchant: merchant.trim(),
+              categoryId: categoryId || undefined,
+              paidBy: 'me',
+              appId: appId || undefined,
+              sourceId: sourceId || undefined,
+              splitMode: 'only_mine',
+              sharedPaise: 0,
+              statementOverride: stmtOvr,
+              originalCurrency: baseFxCur,
+              originalAmountMinor: baseFxAmt,
+              fxRateNote: baseFxNote,
+              tags: baseTags,
+              reimbursementStatus: baseReimb,
+              note: splitSummaryNote,
+            });
+          }
+
+          for (const fa of friendAllocs) {
+            await createTransaction({
+              type,
+              date,
+              amountPaise: fa.amountPaise,
+              merchant: merchant.trim(),
+              categoryId: categoryId || undefined,
+              paidBy: 'me',
+              appId: appId || undefined,
+              sourceId: sourceId || undefined,
+              splitMode: 'partial',
+              sharedPaise: fa.amountPaise,
+              friendSharePaise: fa.amountPaise,
+              splitWithId: fa.id,
+              statementOverride: stmtOvr,
+              originalCurrency: baseFxCur,
+              originalAmountMinor: baseFxAmt,
+              fxRateNote: baseFxNote,
+              tags: baseTags,
+              reimbursementStatus: baseReimb,
+              note: splitSummaryNote,
+            });
+          }
+
+          showToast({
+            message: `Split ${formatPaise(amountPaise)} across ${evaluated.allocations.length} people (My share ${formatPaise(evaluated.mySharePaise)})`,
+            tone: 'success',
+          });
+        } else {
+          // Friend paid: record only my checked share owed to the payer
+          if (evaluated.mySharePaise <= 0) {
+            setErrors({ form: 'Check "Me" when a friend paid and you owe part of the bill.' });
+            setSubmitting(false);
+            return;
+          }
+          await createTransaction({
+            type,
+            date,
+            amountPaise: evaluated.mySharePaise,
+            merchant: merchant.trim(),
+            categoryId: categoryId || undefined,
+            paidBy: 'flatmate',
+            splitMode: 'only_mine',
+            sharedPaise: 0,
+            splitWithId: splitWithId || selectedPerson?.id || undefined,
+            tags: baseTags,
+            reimbursementStatus: baseReimb,
+            note: splitSummaryNote,
+          });
+          showToast({
+            message: `Saved your ${formatPaise(evaluated.mySharePaise)} share owed to ${flatmateName}`,
+            tone: 'success',
+          });
+        }
+
+        navigate('/history');
+      } catch (err) {
+        setErrors({ form: formatUserError(err, 'Could not save split. Please check inputs.') });
+      } finally {
+        setSubmitting(false);
+      }
       return;
     }
 
@@ -985,8 +1118,24 @@ export function AddTransactionPage() {
               </Field>
             )}
 
-            {/* Split mode */}
-            {showCategoryAndSplit && (
+            {/* Split mode: clean new Multi-Member Builder on Add, classic editor on Edit */}
+            {showCategoryAndSplit && !isEditing && (
+              <MultiSplitBuilder
+                amountPaise={(() => {
+                  try {
+                    const p = parseRupeesToPaise(amountText || '0');
+                    return p > 0 ? p : 0;
+                  } catch {
+                    return 0;
+                  }
+                })()}
+                people={visiblePeople}
+                state={multiSplit}
+                onChange={setMultiSplit}
+              />
+            )}
+
+            {showCategoryAndSplit && isEditing && (
               <Field label={`Split with ${flatmateName}`} htmlFor="tx-split-mode">
                 <FancySelect
                   id="tx-split-mode"
@@ -1059,7 +1208,7 @@ export function AddTransactionPage() {
             )}
           </div>
 
-          {showCategoryAndSplit && splitMode === 'partial' && (
+          {showCategoryAndSplit && isEditing && splitMode === 'partial' && (
             <div className="max-w-xs pt-1">
               <Field
                 label="Shared amount S (₹)"
@@ -1273,11 +1422,22 @@ export function AddTransactionPage() {
           setPaidBy('me');
           setAmountText((grandTotalPaise / 100).toFixed(2).replace(/\.00$/, ''));
           if (sharedPaise > 0) {
-            setSplitMode('partial');
-            setSharedText((sharedPaise / 100).toFixed(2).replace(/\.00$/, ''));
+            const friendShare = Math.floor(sharedPaise / 2);
+            const myShare = grandTotalPaise - friendShare;
+            const targetId = splitWithId || selectedPerson?.id;
+            if (targetId) {
+              setMultiSplit({
+                enabled: true,
+                mode: 'exact',
+                selectedIds: myShare > 0 ? [ME_MEMBER_ID, targetId] : [targetId],
+                weights: {
+                  [ME_MEMBER_ID]: (myShare / 100).toFixed(2).replace(/\.00$/, ''),
+                  [targetId]: (friendShare / 100).toFixed(2).replace(/\.00$/, ''),
+                },
+              });
+            }
           } else {
-            setSplitMode('only_mine');
-            setSharedText('');
+            setMultiSplit((prev) => ({ ...prev, enabled: false }));
           }
           setNote(itemizedNote);
           showToast({ message: 'Itemized split applied to form!', tone: 'success' });

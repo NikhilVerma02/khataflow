@@ -81,6 +81,12 @@ export interface Transaction {
    * - For 'partial': 0 < sharedPaise <= amountPaise
    */
   sharedPaise: Paise;
+  /**
+   * Optional exact friend share in integer paise for multi-member / percent / shares /
+   * exact-amount / paid-for-friends (Me unchecked) splits.
+   * When set and paidBy === 'me': balanceDelta = +friendSharePaise, myExpense = amount - friendSharePaise.
+   */
+  friendSharePaise?: Paise;
   /** Optional YYYY-MM override to move a transaction to a different card statement. */
   statementOverride?: YearMonth;
   /** Original transaction ID when type is 'refund' (optional for standalone refunds). */

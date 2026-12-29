@@ -6,6 +6,7 @@ export interface SplitInput {
   paidBy: PaidBy;
   splitMode: SplitMode;
   sharedPaise: Paise;
+  friendSharePaise?: Paise;
 }
 
 export interface SplitResult {
@@ -88,8 +89,28 @@ export function assertValidSplitInput(input: SplitInput): void {
 export function computeSplit(input: SplitInput): SplitResult {
   assertValidSplitInput(input);
 
-  const { amountPaise, paidBy, splitMode, sharedPaise } = input;
+  const { amountPaise, paidBy, splitMode, sharedPaise, friendSharePaise } = input;
   const cardImpactPaise = paidBy === 'me' ? amountPaise : 0;
+
+  // Exact override used by multi-member / percent / shares / exact / paid-for-friends splits
+  if (friendSharePaise !== undefined) {
+    const exactFriend = Math.min(amountPaise, Math.max(0, assertSafeIntegerPaise(friendSharePaise, 'friendSharePaise')));
+    if (paidBy === 'me') {
+      return {
+        myExpensePaise: normalizeZero(amountPaise - exactFriend),
+        balanceDeltaPaise: normalizeZero(exactFriend),
+        cardImpactPaise,
+        flatmateSharePaise: normalizeZero(exactFriend),
+      };
+    }
+    const myShare = amountPaise - exactFriend;
+    return {
+      myExpensePaise: normalizeZero(myShare),
+      balanceDeltaPaise: normalizeZero(-myShare),
+      cardImpactPaise: 0,
+      flatmateSharePaise: normalizeZero(exactFriend),
+    };
+  }
 
   if (splitMode === 'only_mine') {
     if (paidBy === 'me') {
@@ -136,7 +157,7 @@ export function computeSplit(input: SplitInput): SplitResult {
  * - transfer: excluded from expenses, balance, and card statements
  */
 export function computeTransactionImpact(
-  tx: Pick<Transaction, 'type' | 'amountPaise' | 'paidBy' | 'splitMode' | 'sharedPaise'>,
+  tx: Pick<Transaction, 'type' | 'amountPaise' | 'paidBy' | 'splitMode' | 'sharedPaise' | 'friendSharePaise'>,
 ): SplitResult {
   const amount = assertSafeIntegerPaise(tx.amountPaise, 'amountPaise');
   if (amount < 0) {
@@ -150,6 +171,7 @@ export function computeTransactionImpact(
         paidBy: tx.paidBy,
         splitMode: tx.splitMode,
         sharedPaise: tx.sharedPaise,
+        friendSharePaise: tx.friendSharePaise,
       });
 
     case 'refund': {
@@ -158,6 +180,7 @@ export function computeTransactionImpact(
         paidBy: tx.paidBy,
         splitMode: tx.splitMode,
         sharedPaise: tx.sharedPaise,
+        friendSharePaise: tx.friendSharePaise,
       });
       return {
         myExpensePaise: normalizeZero(-base.myExpensePaise),

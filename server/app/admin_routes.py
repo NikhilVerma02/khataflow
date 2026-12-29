@@ -94,6 +94,9 @@ def ensure_admin_user(session_factory, username: str, password: str) -> None:
             if "split_with_id" not in tx_cols:
                 db.execute(text("ALTER TABLE transactions ADD COLUMN split_with_id VARCHAR(64)"))
                 db.commit()
+            if "friend_share_paise" not in tx_cols:
+                db.execute(text("ALTER TABLE transactions ADD COLUMN friend_share_paise INTEGER"))
+                db.commit()
         if inspect(bind).has_table("people"):
             p_cols = {c["name"] for c in inspect(bind).get_columns("people")}
             if "upi_id" not in p_cols:
